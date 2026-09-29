@@ -112,7 +112,7 @@ def _sources_in_list(text, base_dir):
 
 def source_label(source: str) -> str:
     """A short name for a source: its file name without the ligand extension."""
-    name = str(source).split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+    name = re.split(r"[/\\]", str(source).split("?", 1)[0].rstrip("/\\"))[-1]  # (URL or local path)
     for extension in ARCHIVE_EXTENSIONS + DB2_EXTENSIONS:
         if name.lower().endswith(extension):
             return name[: -len(extension)]
