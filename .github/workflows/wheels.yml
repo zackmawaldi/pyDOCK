@@ -16,6 +16,7 @@ jobs:
   wheel:
     name: wheel (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 150  # (the Intel Mac takes ~100; a stuck step should not run for 6 hours)
     strategy:
       fail-fast: false
       matrix:
@@ -44,10 +45,12 @@ jobs:
         with:
           msystem: UCRT64
           install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gcc-fortran mingw-w64-ucrt-x86_64-zlib
-      - name: Put MinGW-w64 on the PATH (Windows)
+      - name: Put MinGW-w64 on the PATH, and its libraries where CMake looks (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        run: echo "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" >> "$GITHUB_PATH"
+        run: |
+          echo "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" >> "$GITHUB_PATH"
+          echo "CMAKE_PREFIX_PATH=${{ steps.msys2.outputs.msys2-location }}\ucrt64" >> "$GITHUB_ENV"
 
       - uses: pypa/cibuildwheel@v2.23.4
         env:
