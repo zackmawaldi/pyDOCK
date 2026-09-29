@@ -1,0 +1,112 @@
+"""Read DOCK's output: the OUTDOCK score lines and the poses in test.mol2.gz.
+
+OUTDOCK is read as the classic DOCK 3.8 (dock64) writes it, which the F90 DOCK this package
+ships writes too. Score lines are sliced by column (the `outdockline` format of search.f90),
+not split on whitespace: two fields touch (vdW and psol, r_hyd and Total), and values that do
+not fit print as `*******`.
+"""
+from __future__ import annotations
+
+import re
+
+# (field, start, end) of each column of a pose line
+POSE_FIELDS = (
+    ("mol", 0, 6), ("name", 7, 23), ("flexiblecode", 24, 40), ("matched", 41, 49),
+    ("numscored", 50, 60), ("seconds", 61, 68), ("hac", 69, 72), ("setnum", 73, 82),
+    ("matchnum", 83, 92), ("rank", 93, 99), ("charge", 102, 109), ("electrostatic", 111, 118),
+    ("gist", 119, 126), ("van_der_waals", 127, 134), ("polar_desolv", 134, 141),
+    ("apolar_desolv", 142, 149), ("total_strain", 150, 157), ("max_strain", 158, 165),
+    ("receptor_desolv", 166, 173), ("receptor_hydrophobic", 174, 181), ("total", 181, 191),
+)
+POSE_LINE_LENGTH = 191
+# a molecule that got no pose (`outdockerr` format): the reason ends the line
+ERROR_FIELDS = (
+    ("mol", 0, 6), ("name", 7, 23), ("matched", 23, 31), ("numscored", 32, 42),
+    ("seconds", 43, 50), ("status", 51, None),
+)
+END_MARKER = "elapsed time (sec):"  # (the last line of a finished run)
+# lines naming the db2 file the following molecules come from (a long name wraps to the next line)
+SOURCE_PREFIXES = ("Input ligand:", "open the file:")
+STATUS_ALIASES = {"No viable poses.  Grids might be too small.": "no_viable_poses"}
+
+
+def is_complete(text: str) -> bool:
+    """Whether DOCK got to the end of its run (it exits 0 even when it stops on an error)."""
+    return any(line.lstrip().startswith(END_MARKER) for line in text.splitlines()[-3:])
+
+
+def errors(text: str) -> list[str]:
+    """DOCK's error messages in an OUTDOCK."""
+    return [line.strip() for line in text.splitlines() if "ERROR --->" in line]
+
+
+def read_outdock(text: str) -> list[dict]:
+    """One dict per molecule line of an OUTDOCK, in order.
+
+    Pose lines give every field of POSE_FIELDS and status "ok"; molecules without a pose give
+    the fields of ERROR_FIELDS (status is DOCK's reason, e.g. "no_match"). Values are the
+    stripped text of each column, and `source` is the db2 file the molecule was read from.
+    A db2 file DOCK opened but read no molecule from gets one row with status "no_molecules".
+    """
+    rows = []
+    sources = []
+    source = None
+    in_table = False  # (molecule lines come after the column header)
+    wrapped = False  # (the file name is on the next line)
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(SOURCE_PREFIXES) or (wrapped and stripped):
+            source = stripped.split(":", 1)[1].strip() if not wrapped else stripped
+            wrapped = not source
+            if source and not source.endswith((".tgz", ".tar.gz", ".tar")):  # (dock64 reads into archives)
+                sources.append(source)
+        elif stripped.startswith("mol#"):
+            in_table = True
+        elif in_table and line[:6].strip().isdigit() and len(line) > 23:
+            if len(line) >= POSE_LINE_LENGTH:
+                row = {name: line[start:end].strip() for name, start, end in POSE_FIELDS}
+                row["status"] = "ok"
+            else:
+                row = {name: line[start:end].strip() for name, start, end in ERROR_FIELDS}
+                row["status"] = STATUS_ALIASES.get(row["status"], row["status"])
+            row["source"] = source
+            rows.append(row)
+    read = {row["source"] for row in rows}
+    rows += [{"status": "no_molecules", "source": s} for s in dict.fromkeys(sources) if s not in read]
+    return rows
+
+
+def to_number(text: str) -> float | int | None:
+    """An OUTDOCK value as a number (None when blank or overflowed to `*****`)."""
+    try:
+        return int(text)
+    except ValueError:
+        try:
+            return float(text)
+        except ValueError:
+            return None
+
+
+_NUMBER_LINE = re.compile(r"^##########\s+Number:\s+(\d+)\s*$", re.MULTILINE)
+
+
+def split_mol2(text: str) -> dict[int, str]:
+    """The poses of each molecule in DOCK's mol2 output, keyed by its OUTDOCK molecule number.
+
+    Each pose starts with a block of `##########` header lines, one of which is `Number:`.
+    """
+    blocks: dict[int, list[str]] = {}
+    current: list[str] = []
+    number = None
+    for line in text.splitlines(keepends=True):
+        if line.startswith("##########") and current and not current[-1].startswith("##########"):
+            if number is not None:
+                blocks.setdefault(number, []).extend(current)
+            current, number = [], None
+        match = _NUMBER_LINE.match(line)
+        if match:
+            number = int(match.group(1))
+        current.append(line)
+    if current and number is not None:
+        blocks.setdefault(number, []).extend(current)
+    return {n: "".join(lines) for n, lines in blocks.items()}

@@ -1,0 +1,17 @@
+# (scikit-build-core leaves gitignored files out of the wheel: never ignore package data here)
+.idea/
+.vscode/
+.DS_Store
+.python-version
+__pycache__/
+*.pyc
+*.swp
+.nfs*
+.pytest_cache/
+
+# built programs and build directories
+pydock/bin/
+build/
+dist/
+wheelhouse/
+*.egg-info/

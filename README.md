@@ -1,0 +1,134 @@
+# ucsf-dock
+
+UCSF DOCK 3.8 from Python and the command line: prepare a receptor (blastermaster, DockOpt),
+find ligands in ZINC22, and dock them with pyDOCK (DOCK 3.8 in Python/numba) or the Fortran
+DOCK. One command, `pydock`, and the same functions from Python.
+
+```
+pip install ucsf-dock                # docking, blastermaster, ZINC
+pip install "ucsf-dock[dockopt]"     # + DockOpt
+```
+
+Wheels are prebuilt for Linux (x86_64, aarch64; glibc 2.28+), macOS (arm64, x86_64) and Windows
+(x86_64), with DOCK and blastermaster's programs compiled in: nothing is compiled when you
+install. Python 3.11 or later.
+
+## A docking screen, start to finish
+
+```
+pydock blastermaster run bm --rec rec.pdb --lig xtal-lig.pdb         # 1. dock files: bm/dockfiles
+pydock zinc query --hac 17 25 --logp -1 3.5 --charge 0 --in-stock -o bundles.txt   # 2. ligands
+pydock dock bm/dockfiles bundles.txt -o screen                       # 3. dock
+```
+
+or in Python:
+
+```python
+import pydock
+
+dockfiles = pydock.blastermaster.run("bm", receptor="rec.pdb", ligand="xtal-lig.pdb")
+q = pydock.zinc.query(hac=(17, 25), logp=(-1, 3.5), charge=0, in_stock=True)
+print(q.summary())
+pydock.dock.run(dockfiles, q.urls, out_dir="screen")
+```
+
+## Receptor preparation
+
+**blastermaster** makes DOCK's dock files (grids, matching spheres, INDOCK) from a receptor and
+its crystal ligand:
+
+```
+pydock blastermaster new bm --rec rec.pdb --lig xtal-lig.pdb   # set up; edit bm/blastermaster_config.yaml
+pydock blastermaster run bm                                    # -> bm/dockfiles/
+```
+
+`run` also sets up the job if needed, so `pydock blastermaster run bm --rec rec.pdb --lig
+xtal-lig.pdb` does both. The PDB files are cleaned first (`pydock.prep.protein.clean`):
+waters and hetero groups are removed (keep some with `--keep-het ZN MG`), hydrogens are removed
+(reduce adds them back), ACE/NMA caps are fixed, residues are put in order and insertion codes
+renumbered. `--no-clean` uses the files as they are.
+
+**DockOpt** finds the dock files and INDOCK parameters that best separate known actives from
+decoys, by docking both with variations of blastermaster's parameters:
+
+```
+pydock dockopt new job --rec rec.pdb --lig xtal-lig.pdb --actives actives.tgz --decoys decoys.tgz
+pydock dockopt run job -j 4                       # on this machine, 4 docking runs at a time
+pydock dockopt run job --scheduler slurm          # or on a cluster (slurm, sge)
+```
+
+The default config tries thousands of configurations (meant for a cluster);
+`examples/dockopt_laptop.yaml` is a small one (`--config examples/dockopt_laptop.yaml`).
+Results: `job/results.csv` and `job/report.html`.
+
+## ZINC22 ligands
+
+`pydock zinc query` lists the bundles of a chemical space, with its size (nothing is
+downloaded): the number of molecules (from cartblanche), the download size (exact, from AWS),
+and the size once extracted. `pydock zinc --help` explains how ZINC22 is organized (tranches,
+charges, layers).
+
+```
+pydock zinc query --hac 20 --logp 1 2 --charge -1 0 1 --layer a g -o bundles.txt
+pydock zinc download bundles.txt -o bundles/      # optional: keep a copy
+pydock dock bm/dockfiles bundles/ -o screen       # dock the downloaded bundles ...
+pydock dock bm/dockfiles bundles.txt -o screen    # ... or download, dock and delete, a few at a time
+```
+
+Files come from AWS (`s3://zinc3d`, no account needed) or, with `--source https`, from
+files.docking.org. Lists downloaded from cartblanche, ZINC20 or ZINC15 (curl, wget, PowerShell,
+URI, AWS) work the same way.
+
+## Docking
+
+```
+pydock dock DOCKFILES LIGANDS... [-o DIR] [--engine numba|fortran] [--dock-exec PATH] [-j N]
+```
+
+- **LIGANDS**: db2 / db2.gz files, directories of them, .db2.tgz bundles, s3:// or https://
+  URLs, and files listing any of these.
+- **Engines**: `numba` (pyDOCK, the default) or `fortran` (the DOCK executable this package
+  ships). `--dock-exec` runs another DOCK, such as a classic dock64. Both engines read the same
+  dock files and INDOCK and give the same results, to rounding.
+- **Output**: `DIR/scores.csv.gz`, a row per saved pose (name, source, status, rank, total and
+  its terms, ...), and `DIR/poses.mol2.gz`, in DOCK's mol2 format. Results are saved as each
+  source is done. A stopped screen is resumed by rerunning the same command.
+
+In Python, one ligand at a time:
+
+```python
+engine = pydock.dock.get_engine("numba", "bm/dockfiles")
+for result in engine.dock(["ligand.db2.gz"]):     # a LigandResult per molecule
+    print(result.name, result.status, result.poses[:1])
+```
+
+and `pydock.util.writer.ResultWriter` saves results the same way the screen does.
+
+## Layout
+
+```
+pydock/
+  dock/           docking: engine.py (the interface), screen.py (screens), pyDOCK/ (numba DOCK),
+                  wrapper/ (runs the Fortran DOCK)
+  prep/protein/   blastermaster/, dockopt/, clean.py
+  prep/ligand/    (ligand building: not yet)
+  util/           zinc.py, streaming.py, writer.py, programs.py
+  cli.py          the pydock command
+native/           sources of DOCK and blastermaster's programs, compiled into pydock/bin/
+```
+
+## Development
+
+```
+pip install -e ".[dockopt,test]"     # needs gcc, g++, gfortran, zlib and CMake 3.24+
+pytest tests                         # (-m "not network" to skip the tests that go online)
+```
+
+`.github/workflows/wheels.yml` builds and tests the wheels of every platform, and publishes them
+on a GitHub release.
+
+## License
+
+BSD-3-Clause (LICENSE). The third-party programs built into the package (reduce, dms,
+CORE-MATH, QNIFFT) come with their own terms: LICENSE-THIRD-PARTY. NOTICE lists where each part
+of the package comes from.

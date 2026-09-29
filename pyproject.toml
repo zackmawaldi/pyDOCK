@@ -1,0 +1,72 @@
+[build-system]
+requires = ["scikit-build-core>=0.11"]  # (PEP 639 license metadata)
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "ucsf-dock"
+version = "0.1.0"
+description = "UCSF DOCK 3.8 from Python: docking (numba or Fortran), receptor preparation (blastermaster, DockOpt) and ZINC streaming"
+readme = "README.md"
+requires-python = ">=3.11.4"
+license = "BSD-3-Clause"
+license-files = ["LICENSE", "LICENSE-THIRD-PARTY", "NOTICE"]
+authors = [{ name = "Shoichet Lab, UCSF" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Fortran",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Topic :: Scientific/Engineering :: Chemistry",
+]
+dependencies = [
+    "numpy>=1.24",
+    # (numba >= 0.63 has no macOS x86_64 wheels, and pip would try to build it)
+    "numba>=0.59; platform_system != 'Darwin' or platform_machine != 'x86_64'",
+    "numba>=0.59,<0.63; platform_system == 'Darwin' and platform_machine == 'x86_64'",
+    "PyYAML>=6",
+    "yamale>=4",
+]
+
+[project.optional-dependencies]
+dockopt = [
+    "pandas>=2",
+    "scipy>=1.10",
+    "networkx>=3",
+    "matplotlib>=3.7",
+    "seaborn>=0.13",
+    "plotly>=5",
+    "xmltodict>=0.13",
+]
+test = ["pytest>=7"]
+
+[project.scripts]
+pydock = "pydock.cli:main"
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+build-dir = "build/{wheel_tag}"
+# the wheel holds executables, not Python extensions: any Python 3, one wheel per platform
+wheel.py-api = "py3"
+wheel.packages = ["pydock"]  # (auto-discovery would look for ucsf_dock/)
+ninja.version = ">=1.10"     # (CMake's Fortran module scanning with Ninja)
+# (also applies to the wheel, so never list package data here)
+sdist.exclude = ["tests/**/controls/", ".github/"]
+
+[tool.cibuildwheel]
+build = "cp312-*"  # the wheel works with any Python 3.11+, so one build per platform
+skip = "*-musllinux_*"
+archs = ["native"]
+config-settings = { "cmake.define.UCSF_DOCK_STATIC_RUNTIME" = "ON" }
+# (the plugin shows test failures as annotations on GitHub)
+test-requires = ["pytest~=8.3", "pytest-github-actions-annotate-failures"]  # (no "<": Windows' shell)
+# (live logging shows when each blastermaster step starts)
+test-command = "pytest -m \"not network\" -o log_cli=true --log-cli-level=INFO --durations=0 {project}/tests"
+
+[tool.cibuildwheel.linux]
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+test-extras = ["dockopt"]  # (dockopt's tests run on Linux; skipped elsewhere)
+
+[tool.pytest.ini_options]
+markers = ["network: needs internet access (ZINC22 on AWS, cartblanche)"]

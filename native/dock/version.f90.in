@@ -1,0 +1,26 @@
+! configured by CMake (configure_file)
+      module version
+
+      implicit none
+
+      character (len=10), parameter :: SVNVERSION='3.8'
+! DOCK version
+
+      character (len=10), parameter :: COMPDATE='@DOCK_COMPDATE@'
+!     COMPDATE: set by CMake to the build date
+
+      character (len=10), parameter :: ARCHSIZE='64,'
+!     ARCHSIZE: Adjusted by makefile to reflect if this was 32b\64b
+!     compilation.
+
+      character (len=1000), parameter :: FFLAGS = 'foo'
+!     FFLAGS:  Adjusted by makefile as a record of compilation options.
+! not actually used at the moment
+      end module version
+
+!----------------------------------------------------------------------
+!
+!       Copyright (C) 2008 Michael Mysinger and Brian K. Shoichet
+!               University of California at San Francisco
+!                         All Rights Reserved.
+!----------------------------------------------------------------------

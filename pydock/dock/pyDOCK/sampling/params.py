@@ -1,0 +1,208 @@
+"""INDOCK keyword parser + docking parameters.
+
+Reference: dock3/src/dokw.f (keyword -> options field), setdef.f (defaults),
+ckparm.f (validation/clamps). Only the keywords the matching + scoring path
+needs are consumed; unrecognised keywords are ignored (DOCK warns and skips).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass
+class DockParams:
+    """All INDOCK matching / scoring / minimization parameters (DOCK 3.8 defaults).
+
+    Mutable: build one (from a file with :func:`read_indock`, or ``DockParams()``
+    for the DOCK 3.8 defaults) and tweak any field in place before docking.
+
+    Every construction prints the resolved parameter block to stdout; pass
+    ``verbose=False`` to silence it (e.g. internal fallbacks).
+    """
+    # matching
+    match_method: int = 2              # search.f: 1 fixed-tol, 2 adaptive-to-goal, 3 adaptive
+    distance_tol: float = 0.05         # starting distance tolerance (Å) (Fortran: dislim)
+    distance_step: float = 0.05        # tolerance growth step (Fortran: disstep)
+    distance_max: float = 0.5          # max tolerance (Fortran: dismax)
+    match_goal: int = 1000             # target match (orientation) count (match_method 2) (Fortran: matchgoal)
+    timeout: float = 60.0              # per-ligand wall-time cap (s); ignored offline
+    min_nodes: int = 4                 # clique node count bounds (clamped 3..4) (Fortran: minnodes)
+    max_nodes: int = 4                 # (Fortran: maxnodes)
+    chemical_matching: bool = False    # chemical (color) matching (Fortran: cmatch)
+
+    '''
+    orient_kabsch:
+    Ligand -> Receptor orientation solver for each matched clique. Default False = orient.f's
+    i.e. Method to determine the optimal transformation matrix of the ligand spheres to the receptor spheres.
+    
+    orient_kabsch=False -> Default Hermans-Ferro, which is what dock64 fortran binary uses.
+    orient_kabsch=True  -> Kabsch fit via a closed-form 3x3 SVD (Cardano)
+    
+    Kabsch is the faster and analytically-closed form solution, as Hermans-Ferro is an interative fit in 3D space.
+    But for historaical reasons, the default is False to maintain parity with dock64 fortran binary.
+    FYI: There might be some not (extensively) tested numerical stability issues using Cardano's method for kabsch. But it seems fine.
+    '''    
+    orient_kabsch: bool = False
+
+    # gating / bumps
+    bump_max: float = 10.0             # per-flexible-group vdw bump cutoff (INDOCK bump_maximum) (Fortran: bmpvdw)
+    bump_rigid: float = 10.0           # rigid-fragment vdw bump cutoff (INDOCK bump_rigid) (Fortran: bmpvdwrigid)
+    mol2_score_max: float = 1.0e7      # total-energy cutoff for writing a pose to mol2 (Fortran: bmptotal)
+
+    # ligand conformer (set) filters, pre-computed in db2
+    check_clash: bool = True           # enable intra-ligand clash filter
+    check_strain: bool = True          # enable intra-ligand strain filter
+    total_strain: float = 8.0          # total strain energy cutoff (TEU)
+    max_strain: float = 3.0            # maximum strain energy cutoff (TEU)
+
+    # ligand size filter
+    atom_min: int = 0                  # (Fortran: natmin)
+    atom_max: int = 1_000_000          # (Fortran: natmax)
+
+    # score scales (score_sets.f)
+    elec_scale: float = 1.0            # (Fortran: escale)
+    vdw_scale: float = 1.0             # (Fortran: vscale)
+    desolv_scale: float = 1.0          # (Fortran: solvscale)
+    internal_scale: float = 1.0
+
+    # output
+    number_save: int = 1               # INDOCK number_save: poses kept in the top-N list (Fortran: nsav)
+    number_write: int = 1              # INDOCK number_write: at most this many poses written to the mol2 (Fortran: nwrite)
+    per_atom_scores: bool = False      # write a per-atom score breakdown into the mol2 (INDOCK per_atom_scores)
+
+    # post-matching rigid-body Nelder-Mead simplex minimization (dockmin_sim.f, setdef.f defaults).
+    # only number_save poses will be minimized
+    minimize: bool = True              # enable minimization
+    sim_max_iter: int = 500            # max simplex iterations, cumulative over restarts (Fortran: sim_itmax)
+    sim_translation_step: float = 0.2  # initial random translation kick (Å) (Fortran: sim_trnstep)
+    sim_rotation_step: float = 5.0     # initial random rotation kick (deg) (Fortran: sim_rotstep)
+    sim_restart_threshold: float = 1.0 # min improvement (kcal) to trigger a restart (Fortran: sim_need_to_restart)
+    sim_converge_tol: float = 0.1      # convergence: |E_hi - E_lo| threshold (kcal) (Fortran: sim_cnvrge)
+    min_cut: float = 1.0e15            # skip minimizing poses scoring above this
+    iseed: int = 777                   # RNG seed
+    
+    
+    # unrecognized keywords from the INDOCK file (for logging / debugging)
+    unrecognized: list[str] = field(default_factory=list)
+
+    # Print the resolved parameter block to stdout on construction. Excluded from
+    # repr/eq so two param sets compare equal regardless of how they were logged.
+    verbose: bool = field(default=True, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        # Announce the resolved parameters on every construction — DockParams()
+        # defaults or read_indock() from a file alike.
+        if self.verbose:
+            print(self)
+
+    def __str__(self) -> str:
+        lines = ["DockParams:"]
+
+        def section(title: str, names: list[str]) -> None:
+            lines.append(f"  [{title}]")
+            for name in names:
+                lines.append(f"    {name:22s}= {getattr(self, name)}")
+
+        section("matching", ["match_method", "distance_tol", "distance_step",
+                             "distance_max", "match_goal", "timeout",
+                             "min_nodes", "max_nodes", "chemical_matching",
+                             "orient_kabsch"])
+        section("gating", ["bump_max", "bump_rigid", "mol2_score_max"])
+        section("filters", ["check_clash", "check_strain",
+                            "total_strain", "max_strain"])
+        section("size", ["atom_min", "atom_max"])
+        section("scales", ["elec_scale", "vdw_scale",
+                           "desolv_scale", "internal_scale"])
+        section("output", ["number_save", "per_atom_scores"])
+        section("minimize", ["minimize", "sim_max_iter", "sim_translation_step",
+                             "sim_rotation_step", "sim_restart_threshold",
+                             "sim_converge_tol", "min_cut", "iseed"])
+        section("unrecognised/unimplemented keywords in INDOCK", ["unrecognized"])
+        return "\n".join(lines)
+
+
+# historical INDOCK keyword -> DockParams keyword
+_FLOAT_KEYS = {
+    "distance_tolerance": "distance_tol",
+    "distance_step": "distance_step",
+    "distance_maximum": "distance_max",
+    "timeout": "timeout",
+    "bump_maximum": "bump_max",
+    "bump_rigid": "bump_rigid",
+    "mol2_score_maximum": "mol2_score_max",
+    "electrostatic_scale": "elec_scale",
+    "vdw_scale": "vdw_scale",
+    "ligand_desolv_scale": "desolv_scale",
+    "internal_scale": "internal_scale",
+    "total_strain": "total_strain",
+    "max_strain": "max_strain",
+    "sim_trnstep": "sim_translation_step",
+    "sim_rotstep": "sim_rotation_step",
+    "sim_need_to_restart": "sim_restart_threshold",
+    "sim_cnvrge": "sim_converge_tol",
+    "min_cut": "min_cut",
+}
+_INT_KEYS = {
+    "match_method": "match_method",
+    "match_goal": "match_goal",
+    "nodes_maximum": "max_nodes",
+    "nodes_minimum": "min_nodes",
+    "atom_minimum": "atom_min",
+    "atom_maximum": "atom_max",
+    "number_save": "number_save",
+    "number_write": "number_write",
+    "sim_itmax": "sim_max_iter",
+    "iseed": "iseed",
+}
+
+
+def read_indock(path: Path, verbose: bool = True) -> DockParams:
+    """Parse an INDOCK file into :class:`DockParams` (printed unless ``verbose=False``).
+
+    Keywords the file leaves out take DOCK's defaults (setdef.f), e.g. no minimization.
+    """
+    values: dict[str, object] = {"minimize": False}
+    unrecognized: list[str] = []
+    with open(path, "r") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            tokens = line.split()
+            if len(tokens) < 2:
+                continue
+            key, arg = tokens[0], tokens[1]
+            if key in _FLOAT_KEYS:
+                values[_FLOAT_KEYS[key]] = float(arg)
+            elif key in _INT_KEYS:
+                values[_INT_KEYS[key]] = int(arg)
+            elif key == "chemical_matching":
+                values["chemical_matching"] = arg.lower() in ("yes", "true", "1")
+            elif key == "minimize":
+                values["minimize"] = arg.lower() in ("yes", "true", "1")
+            elif key == "check_clashes":
+                # dokw.f:307-324: an arg starting with 'n' (no) disables; anything
+                # else (yes, or no arg) enables. Matches DOCK's lenient parse.
+                values["check_clash"] = not arg.lower().startswith("n")
+            elif key == "check_strain":
+                values["check_strain"] = not arg.lower().startswith("n")
+            elif key == "orient_kabsch":
+                # pyDOCK extension; see DockParams.orient_kabsch
+                values["orient_kabsch"] = arg.lower() in ("yes", "true", "1")
+            elif key == "per_atom_scores":
+                # dokw.f:370-378: an arg starting with 'y' enables; else disables.
+                values["per_atom_scores"] = arg.lower().startswith("y")
+            else:
+                unrecognized.append(key)
+
+    values["unrecognized"] = unrecognized
+
+    # ckparm.f clamps: nodes in [3, MAXCTR=4], min_nodes <= max_nodes.
+    # _kernels.py depends on node size being 3 or 4, since original DOCK also does. Needs updating.
+    max_nodes = min(max(int(values.get("max_nodes", 3)), 3), 4)
+    min_nodes = min(max(int(values.get("min_nodes", 3)), 3), max_nodes)
+    values["max_nodes"] = max_nodes
+    values["min_nodes"] = min_nodes
+
+    return DockParams(**values, verbose=verbose)
