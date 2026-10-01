@@ -43,6 +43,28 @@ class Dockfiles:
         )
 
 
+# DOCK's names for the dock files, by the INDOCK keyword that names each one. Globs, so a
+# run-suffixed copy (vdw.vdw_1) is found too; the hydrogen desolvation grid is optional.
+DOCKFILE_NAMES = {
+    "delphi_file": "trim.electrostatics.phi*",
+    "chemgrid_file": "vdw.vdw*",
+    "bumpmap_file": "vdw.bmp*",
+    "vdw_parameter_file": "vdw.parms.amb.mindock*",
+    "solvmap_file": "ligand.desolv.heavy*",
+    "hydrogen_solvmap_file": "ligand.desolv.hydrogen*",
+    "receptor_sphere_file": "matching_spheres.sph*",
+}
+OPTIONAL_DOCKFILES = {"hydrogen_solvmap_file"}
+
+
+def find_dockfiles(dockfiles_dir: Path) -> dict[str, Path]:
+    """INDOCK keyword -> path of each dock file in ``dockfiles_dir``, found by DOCK's names
+    (as :func:`load_dockfiles` finds them)."""
+    found = {key: _resolve(Path(dockfiles_dir), pattern, optional=key in OPTIONAL_DOCKFILES)
+             for key, pattern in DOCKFILE_NAMES.items()}
+    return {key: path for key, path in found.items() if path is not None}
+
+
 def _resolve(dockfiles_dir: Path, pattern: str, *, optional: bool = False) -> Path | None:
     """Resolve one dockfile name against ``dockfiles_dir``.
 
@@ -67,14 +89,14 @@ def _resolve(dockfiles_dir: Path, pattern: str, *, optional: bool = False) -> Pa
 def load_dockfiles(
     dockfiles_dir: Path,
     *,
-    phi: str = "trim.electrostatics.phi*",
+    phi: str = DOCKFILE_NAMES["delphi_file"],
     phi_size: str = "phi.size*",
-    vdw_bmp: str = "vdw.bmp*",
-    vdw_vdw: str = "vdw.vdw*",
-    vdw_params: str = "vdw.parms.amb.mindock*",
-    solv_heavy: str = "ligand.desolv.heavy*",
-    solv_hydrogen: str = "ligand.desolv.hydrogen*",
-    matching_spheres: str = "matching_spheres.sph*",
+    vdw_bmp: str = DOCKFILE_NAMES["bumpmap_file"],
+    vdw_vdw: str = DOCKFILE_NAMES["chemgrid_file"],
+    vdw_params: str = DOCKFILE_NAMES["vdw_parameter_file"],
+    solv_heavy: str = DOCKFILE_NAMES["solvmap_file"],
+    solv_hydrogen: str = DOCKFILE_NAMES["hydrogen_solvmap_file"],
+    matching_spheres: str = DOCKFILE_NAMES["receptor_sphere_file"],
     cluster_idx: int = 1,
     verbose: bool = True,
 ) -> Dockfiles:
@@ -126,12 +148,14 @@ def load_dockfiles(
 
 
 __all__ = [
+    "DOCKFILE_NAMES",
     "Dockfiles",
     "PhiGrid",
     "VdwGrid",
     "VdwParams",
     "SolvGrid",
     "MatchingSpheres",
+    "find_dockfiles",
     "load_dockfiles",
     "read_phi",
     "read_vdw",

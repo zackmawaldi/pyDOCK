@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from pydock.prep.protein.common.files import File, Dir
-from pydock.dock.wrapper import outdock
+from pydock.dock import outdock
 
 
 class TarballFile(File):
@@ -55,10 +55,10 @@ class DB2File(File):
 
 
 class OutdockFile(File):
-    """DOCK's OUTDOCK, from the F90 fork (the default) or the classic dock64: they share the
-    score columns read here (see pydock.dock.wrapper.outdock)."""
+    """DOCK's OUTDOCK, as the F90 DOCK this package ships and a classic dock64 both write it
+    (read by pydock.dock.outdock)."""
 
-    # (column name used by dockopt, field of outdock.POSE_FIELDS)
+    # (column name used by dockopt, field of outdock.LINE_FIELDS)
     COLUMNS = [
         ("mol#", "mol"), ("id_num", "name"), ("flexiblecode", "flexiblecode"),
         ("matched", "matched"), ("nscored", "numscored"), ("time", "seconds"), ("hac", "hac"),
@@ -74,8 +74,8 @@ class OutdockFile(File):
         super().__init__(path=path, validate_existence=validate_existence)
 
     def get_dataframe(self):
-        """One row per molecule line (values as text; NaN where a molecule got no pose), with
-        the db2 file it came from."""
+        """One row per molecule line (NaN where a molecule got no pose), with the db2 file it
+        came from."""
         File.validate_file_exists(self.path)
         with open(self.path, "r", errors="ignore") as f:
             text = f.read()
@@ -86,6 +86,6 @@ class OutdockFile(File):
         for row in outdock.read_outdock(text):
             record = {"db2_file_path": row["source"]}
             for column, field in self.COLUMNS:
-                record[column] = row.get(field) or np.nan
+                record[column] = np.nan if row.get(field) is None else row[field]
             records.append(record)
         return pd.DataFrame.from_records(records, columns=["db2_file_path"] + self.COLUMN_NAMES)

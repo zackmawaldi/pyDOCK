@@ -1,16 +1,19 @@
-"""Read DOCK's output: the OUTDOCK score lines and the poses in test.mol2.gz.
+"""DOCK's output: the OUTDOCK score lines and the poses in test.mol2.gz.
 
 OUTDOCK is read as the classic DOCK 3.8 (dock64) writes it, which the F90 DOCK this package
-ships writes too. Score lines are sliced by column (the `outdockline` format of search.f90),
-not split on whitespace: two fields touch (vdW and psol, r_hyd and Total), and values that do
-not fit print as `*******`.
+ships writes too. Each molecule line becomes a dict ("row") keyed by the field names below,
+the same keys pyDOCK's DockResult.outdock_rows gives, so both engines' results are saved and
+compared alike. Score lines are sliced by column (the `outdockline` format of search.f90), not
+split on whitespace: two fields touch (vdW and psol, r_hyd and Total), and values that do not
+fit print as `*******`.
 """
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 # (field, start, end) of each column of a pose line
-POSE_FIELDS = (
+LINE_FIELDS = (
     ("mol", 0, 6), ("name", 7, 23), ("flexiblecode", 24, 40), ("matched", 41, 49),
     ("numscored", 50, 60), ("seconds", 61, 68), ("hac", 69, 72), ("setnum", 73, 82),
     ("matchnum", 83, 92), ("rank", 93, 99), ("charge", 102, 109), ("electrostatic", 111, 118),
@@ -20,7 +23,7 @@ POSE_FIELDS = (
 )
 POSE_LINE_LENGTH = 191
 # a molecule that got no pose (`outdockerr` format): the reason ends the line
-ERROR_FIELDS = (
+ERROR_LINE_FIELDS = (
     ("mol", 0, 6), ("name", 7, 23), ("matched", 23, 31), ("numscored", 32, 42),
     ("seconds", 43, 50), ("status", 51, None),
 )
@@ -28,6 +31,7 @@ END_MARKER = "elapsed time (sec):"  # (the last line of a finished run)
 # lines naming the db2 file the following molecules come from (a long name wraps to the next line)
 SOURCE_PREFIXES = ("Input ligand:", "open the file:")
 STATUS_ALIASES = {"No viable poses.  Grids might be too small.": "no_viable_poses"}
+TEXT_FIELDS = ("name", "flexiblecode", "status")
 
 
 def is_complete(text: str) -> bool:
@@ -41,12 +45,13 @@ def errors(text: str) -> list[str]:
 
 
 def read_outdock(text: str) -> list[dict]:
-    """One dict per molecule line of an OUTDOCK, in order.
+    """A row per molecule line of an OUTDOCK (a line per saved pose), in order.
 
-    Pose lines give every field of POSE_FIELDS and status "ok"; molecules without a pose give
-    the fields of ERROR_FIELDS (status is DOCK's reason, e.g. "no_match"). Values are the
-    stripped text of each column, and `source` is the db2 file the molecule was read from.
-    A db2 file DOCK opened but read no molecule from gets one row with status "no_molecules".
+    Pose lines give every field of LINE_FIELDS and status "ok"; molecules without a pose give
+    those of ERROR_LINE_FIELDS (status is DOCK's reason, e.g. "no_match"). Values are numbers
+    (None where blank or `*****`), except for the TEXT_FIELDS; `source` is the db2 file the
+    molecule was read from. A db2 file DOCK read no molecule from gets a row with status
+    "no_molecules".
     """
     rows = []
     sources = []
@@ -63,16 +68,15 @@ def read_outdock(text: str) -> list[dict]:
         elif stripped.startswith("mol#"):
             in_table = True
         elif in_table and line[:6].strip().isdigit() and len(line) > 23:
-            if len(line) >= POSE_LINE_LENGTH:
-                row = {name: line[start:end].strip() for name, start, end in POSE_FIELDS}
-                row["status"] = "ok"
-            else:
-                row = {name: line[start:end].strip() for name, start, end in ERROR_FIELDS}
-                row["status"] = STATUS_ALIASES.get(row["status"], row["status"])
+            fields = LINE_FIELDS if len(line) >= POSE_LINE_LENGTH else ERROR_LINE_FIELDS
+            row = {name: line[start:end].strip() for name, start, end in fields}
+            row = {name: value if name in TEXT_FIELDS else to_number(value) for name, value in row.items()}
+            row["status"] = STATUS_ALIASES.get(row.get("status", "ok"), row.get("status", "ok"))
             row["source"] = source
             rows.append(row)
     read = {row["source"] for row in rows}
-    rows += [{"status": "no_molecules", "source": s} for s in dict.fromkeys(sources) if s not in read]
+    rows += [{"name": Path(s).name, "source": s, "status": "no_molecules"}
+             for s in dict.fromkeys(sources) if s not in read]
     return rows
 
 

@@ -88,28 +88,51 @@ pydock dock DOCKFILES LIGANDS... [-o DIR] [--engine numba|fortran] [--dock-exec 
 - **LIGANDS**: db2 / db2.gz files, directories of them, .db2.tgz bundles, s3:// or https://
   URLs, and files listing any of these.
 - **Engines**: `numba` (pyDOCK, the default) or `fortran` (the DOCK executable this package
-  ships). `--dock-exec` runs another DOCK, such as a classic dock64. Both engines read the same
-  dock files and INDOCK and give the same results, to rounding.
+  ships). `--dock-exec` runs another DOCK, such as a classic dock64. Both find the dock files in
+  DOCKFILES by DOCK's names, read the same INDOCK, and give the same results, to rounding.
 - **Output**: `DIR/scores.csv.gz`, a row per saved pose (name, source, status, rank, total and
   its terms, ...), and `DIR/poses.mol2.gz`, in DOCK's mol2 format. Results are saved as each
   source is done. A stopped screen is resumed by rerunning the same command.
 
-In Python, one ligand at a time:
+In Python, pyDOCK's own functions dock one ligand at a time:
 
 ```python
-engine = pydock.dock.get_engine("numba", "bm/dockfiles")
-for result in engine.dock(["ligand.db2.gz"]):     # a LigandResult per molecule
-    print(result.name, result.status, result.poses[:1])
+from pydock.dock import load_dockfiles, read_indock, read_db2, dock_ligand
+
+dockfiles = load_dockfiles("bm/dockfiles")
+params = read_indock("bm/dockfiles/INDOCK")
+for lig in read_db2("ligand.db2.gz"):
+    result = dock_ligand(lig, dockfiles, params)       # a DockResult: poses, coordinates, ...
+    print(result.status, result.poses[0].total if result.poses else None)
 ```
 
-and `pydock.util.writer.ResultWriter` saves results the same way the screen does.
+and the Fortran DOCK docks files in one run, returning its OUTDOCK (a dict per pose) and poses:
+
+```python
+from pydock.dock import wrapper
+rows, mol2 = wrapper.dock("bm/dockfiles", ["a.db2.gz", "b.db2.gz"])     # dock_exec=... for dock64
+```
+
+Both give DOCK's output (OUTDOCK rows, from pyDOCK `result.outdock_rows()`; mol2 text), which
+`pydock.util.writer.ResultWriter` saves as the screen does:
+
+```python
+from pydock.dock import format_poses_mol2
+from pydock.util.writer import ResultWriter
+
+with ResultWriter("out") as writer:
+    for lig in read_db2("ligand.db2.gz"):
+        result = dock_ligand(lig, dockfiles, params)
+        writer.write(result.outdock_rows(source="ligand.db2.gz"), format_poses_mol2(result, lig))
+    writer.commit(["ligand.db2.gz"])       # saved: a rerun can skip it (writer.done)
+```
 
 ## Layout
 
 ```
 pydock/
-  dock/           docking: engine.py (the interface), screen.py (screens), pyDOCK/ (numba DOCK),
-                  wrapper/ (runs the Fortran DOCK)
+  dock/           docking: pyDOCK/ (DOCK 3.8 in numba), wrapper.py (runs the Fortran DOCK),
+                  outdock.py (DOCK's output, shared), screen.py (screens)
   prep/protein/   blastermaster/, dockopt/, clean.py
   prep/ligand/    (ligand building: not yet)
   util/           zinc.py, streaming.py, writer.py, programs.py

@@ -2,8 +2,9 @@
 each source is done, so a stopped screen can be rerun to finish it.
 
 Sources are downloaded (and bundles extracted) a few at a time by threads, while a pool of
-processes docks them; each process sets up the engine once. When all of a source's molecules
-are docked, its results are appended to scores.csv.gz and poses.mol2.gz and its files deleted.
+processes docks them, with pyDOCK (grids loaded once per process) or the Fortran DOCK
+(wrapper.dock). Both give DOCK's output, OUTDOCK rows and mol2 text: when all of a source's
+molecules are docked, they are appended to scores.csv.gz and poses.mol2.gz and its files deleted.
 """
 from __future__ import annotations
 
@@ -16,12 +17,14 @@ import time
 import uuid
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 
 from ..util.streaming import fetch, is_archive, is_url, read_sources, source_label, split_db2, to_source
 from ..util.writer import ResultWriter
-from .engine import find_indock, get_engine, resolve_dockfiles
+from . import wrapper
+from .pyDOCK.grids import find_dockfiles
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +38,7 @@ class Job:
     tasks: list = field(default_factory=list)   # lists of local db2 files, docked in parallel
     labels: dict = field(default_factory=dict)  # local db2 file -> what `source` is saved as
     tmp: Path | None = None
-    results: list = field(default_factory=list)
+    results: list = field(default_factory=list)  # (rows, mol2) of each task
     remaining: int = 0
     error: str | None = None
 
@@ -52,25 +55,28 @@ def run(dockfiles, ligands, out_dir="docking_results", *, engine="numba", indock
     molecules per piece of a large single db2 file; `buffer`: sources on disk at once.
     Rerunning with the same `out_dir` skips the sources already saved.
     """
-    engine_name = "fortran" if dock_exec is not None else engine
+    engine = "fortran" if dock_exec is not None else engine
+    if engine not in ("numba", "fortran"):
+        raise ValueError(f"unknown engine {engine!r}: use 'numba' or 'fortran'")
     dockfiles = Path(dockfiles).resolve()
-    indock = find_indock(dockfiles, indock).resolve()
-    resolve_dockfiles(dockfiles, indock)  # (fail here, not in every worker)
-    if engine_name == "fortran":
-        from .wrapper import find_dock_exec
-        dock_exec = str(find_dock_exec(dock_exec))
-    spec = dict(name=engine_name, dockfiles=str(dockfiles), indock=str(indock), dock_exec=dock_exec)
+    indock = Path(indock or dockfiles / "INDOCK").resolve()
+    if not indock.is_file():
+        raise FileNotFoundError(f"INDOCK not found: {indock}")
+    find_dockfiles(dockfiles)  # (fail here, not in every worker)
+    if engine == "fortran":
+        dock_exec = str(wrapper.find_dock_exec(dock_exec))
+    spec = (engine, str(dockfiles), str(indock), dock_exec)
     n_jobs = n_jobs or _available_cpus()
 
     items = [ligands] if isinstance(ligands, (str, Path)) else list(ligands)
     sources = [to_source(s, source) if is_url(s) else s for s in read_sources(items)]
-    run_info = f"engine={engine_name} dock_exec={dock_exec or ''} dockfiles={dockfiles} indock={indock}"
+    run_info = f"engine={engine} dock_exec={dock_exec or ''} dockfiles={dockfiles} indock={indock}"
     out_dir = Path(out_dir)
 
     with ResultWriter(out_dir, run_info) as writer:
         todo = [s for s in sources if s not in writer.done]
         logger.info(f"{len(sources):,} sources, {len(sources) - len(todo):,} already done: docking "
-                    f"{len(todo):,} with {engine_name}, {n_jobs} at a time -> {out_dir}")
+                    f"{len(todo):,} with {engine}, {n_jobs} at a time -> {out_dir}")
         if todo:
             tmp_root = out_dir / "_tmp"
             shutil.rmtree(tmp_root, ignore_errors=True)
@@ -134,11 +140,11 @@ def _run_jobs(jobs, writer, spec, tmp_root, n_jobs, batch_size, piece_size, buff
             writer.fail(job.sources, job.error)
             logger.warning(f"failed: {', '.join(map(str, job.sources))} ({job.error})")
         else:
-            for results in job.results:
-                for result in results:
-                    result.source = job.labels.get(result.source, result.source)
-                    writer.write(result)
-                    n_molecules += 1
+            for rows, mol2 in job.results:
+                for row in rows:
+                    row["source"] = job.labels.get(row["source"], row["source"])
+                    n_molecules += row.get("rank") in (None, 1)  # (a molecule's first line)
+                writer.write(rows, mol2)
             writer.commit(job.sources)
         if job.tmp is not None:
             shutil.rmtree(job.tmp, ignore_errors=True)
@@ -165,7 +171,7 @@ def _run_jobs(jobs, writer, spec, tmp_root, n_jobs, batch_size, piece_size, buff
                         future.result()
                     except Exception as e:
                         job.error = f"{type(e).__name__}: {e}"
-                    job.results = [[] for _ in job.tasks]
+                    job.results = [([], "") for _ in job.tasks]
                     job.remaining = len(job.tasks)
                     if job.error or not job.tasks:
                         finish(job)
@@ -190,17 +196,48 @@ def _run_jobs(jobs, writer, spec, tmp_root, n_jobs, batch_size, piece_size, buff
     dock_pool.shutdown()
 
 
-_ENGINE = None
+_DOCK = None  # (in each worker: db2 files -> (rows, mol2))
 
 
 def _init_worker(spec):
-    global _ENGINE
+    global _DOCK
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # (the main process handles Ctrl-C)
-    _ENGINE = get_engine(**spec)
+    engine, dockfiles, indock, dock_exec = spec
+    if engine == "fortran":
+        _DOCK = partial(wrapper.dock, dockfiles, indock=indock, dock_exec=dock_exec)
+    else:
+        from .pyDOCK import load_dockfiles, read_indock
+        _DOCK = partial(_dock_with_pydock, load_dockfiles(dockfiles, verbose=False),
+                        read_indock(indock, verbose=False))
 
 
 def _dock_task(paths):
-    return list(_ENGINE.dock(paths))
+    return _DOCK(paths)
+
+
+def _dock_with_pydock(dockfiles, params, db2_files):
+    """Dock db2 files with pyDOCK, giving what wrapper.dock gives for DOCK: (rows, mol2)."""
+    from .pyDOCK import dock_ligand, format_poses_mol2, read_db2
+
+    rows, mol2, number = [], [], 0
+    for path in db2_files:
+        try:
+            ligands = read_db2(Path(path))
+        except Exception as e:
+            rows.append({"name": Path(path).name, "source": str(path), "status": f"read_error: {type(e).__name__}: {e}"})
+            continue
+        for lig in ligands:
+            number += 1
+            try:
+                result = dock_ligand(lig, dockfiles, params)
+            except Exception as e:
+                rows.append({"name": lig.name, "source": str(path), "status": f"error: {type(e).__name__}: {e}"})
+                continue
+            rows += result.outdock_rows(source=path)
+            written = replace(result, poses=result.poses[: params.number_write])  # (as DOCK writes)
+            mol2.append(format_poses_mol2(written, lig, number=number, ligand_source_file=str(path),
+                                          score_max=params.mol2_score_max))
+    return rows, "".join(mol2)
 
 
 def _available_cpus():

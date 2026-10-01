@@ -1,9 +1,13 @@
 """Save docking results as they come: scores.csv.gz (a row per pose) and poses.mol2.gz.
 
+Results are DOCK's output, OUTDOCK rows and mol2 text, as both engines give it:
+
     with ResultWriter("screen") as writer:
-        for result in engine.dock(db2_files):     # LigandResults
-            writer.write(result)
-        writer.commit(["batch-1"])                # saved; "batch-1" is now done
+        for lig in read_db2(path):                                 # pyDOCK
+            result = dock_ligand(lig, dockfiles, params)
+            writer.write(result.outdock_rows(source=path), format_poses_mol2(result, lig))
+        writer.write(*wrapper.dock(dockfiles_dir, db2_files))      # the Fortran DOCK
+        writer.commit(["batch-1"])                                 # saved; "batch-1" is done
 
 Each commit appends one gzip member to both files (`zcat` and pandas read them as one file)
 and records the ids it completes, with both files' sizes, in progress.tsv. Reopened after a
@@ -29,7 +33,7 @@ FAILED_FILE_NAME = "failed.tsv"
 
 
 class ResultWriter:
-    """Appends LigandResults to `out_dir`/scores.csv.gz and poses.mol2.gz, resumably.
+    """Appends docking results to `out_dir`/scores.csv.gz and poses.mol2.gz, resumably.
 
     `run_info` describes the run (e.g. the engine and dock files); resuming a directory written
     with different `run_info` is refused, so results of two setups are never mixed.
@@ -76,16 +80,12 @@ class ResultWriter:
             if path.stat().st_size != size:  # (an unfinished commit: cut it off)
                 os.truncate(path, size)
 
-    def write(self, result) -> None:
-        """Buffer one LigandResult (saved by the next commit)."""
-        shared = {"name": result.name, "source": result.source, "status": result.status,
-                  "matched": result.matched, "numscored": result.numscored,
-                  "seconds": None if result.seconds is None else round(result.seconds, 4)}
-        for pose in result.poses or [{}]:
-            row = {**shared, **pose}
-            self._rows.append([_format(row.get(column)) for column in COLUMNS])
-        if result.mol2:
-            self._mol2.append(result.mol2)
+    def write(self, rows, mol2: str = "") -> None:
+        """Buffer OUTDOCK rows (dicts, see pydock.dock.outdock) and their poses' mol2 text,
+        saved by the next commit."""
+        self._rows += [[_format(row.get(column)) for column in COLUMNS] for row in rows]
+        if mol2:
+            self._mol2.append(mol2)
 
     def commit(self, ids: Iterable[str] = ()) -> None:
         """Save what was written since the last commit, and mark `ids` as done."""

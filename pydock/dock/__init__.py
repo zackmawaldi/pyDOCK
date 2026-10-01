@@ -1,20 +1,29 @@
-"""Docking: dock ligands into a receptor's dock files, and save the scores and poses.
+"""Docking, with pyDOCK (DOCK 3.8 in Python and numba) or the Fortran DOCK.
+
+pyDOCK's functions are these, as in pyDOCK itself:
+
+    from pydock.dock import load_dockfiles, read_indock, read_db2, dock_ligand
+    dockfiles = load_dockfiles("bm/dockfiles")
+    params = read_indock("bm/dockfiles/INDOCK")
+    for lig in read_db2("lig.db2.gz"):
+        result = dock_ligand(lig, dockfiles, params)       # a DockResult: poses, coordinates, ...
+        print(result.status, result.poses[0].total if result.poses else None)
+
+The Fortran DOCK (the one this package ships, or e.g. a dock64) docks files in one run:
+
+    from pydock.dock import wrapper
+    rows, mol2 = wrapper.dock("bm/dockfiles", ["a.db2.gz", "b.db2.gz"])    # OUTDOCK, poses
+
+Both give DOCK's output (OUTDOCK rows: `result.outdock_rows()`; mol2 text), which
+pydock.util.writer.ResultWriter saves. For a whole screen (files, bundles, URLs, lists of them;
+in parallel, resumable), as `pydock dock` runs:
 
     import pydock
-    pydock.dock.run("bm_job/dockfiles", ["ligands/", "bundles.txt"], out_dir="screen")
-
-Ligands can be db2 / db2.gz files, directories of them, .db2.tgz bundles, URLs (s3:// or
-https://), or files listing any of these (e.g. from `pydock zinc query`, or the download lists
-of cartblanche, ZINC20 and ZINC15). Two engines dock: "numba" (pyDOCK, the default) and
-"fortran" (the DOCK executable this package ships, or another one such as dock64).
-
-For one molecule at a time, in your own loop:
-
-    engine = pydock.dock.get_engine("numba", "bm_job/dockfiles")
-    for result in engine.dock(["lig.db2.gz"]):   # a LigandResult per molecule
-        print(result.name, result.status, result.poses[:1])
+    pydock.dock.run("bm/dockfiles", ["ligands/", "bundles.txt"], out_dir="screen")
 """
-from .engine import LigandResult, get_engine
+from . import outdock, wrapper
+from .pyDOCK import *  # noqa: F403 (pyDOCK's API)
+from .pyDOCK import __all__ as _pydock_all
 
 
 def run(dockfiles, ligands, out_dir="docking_results", **options):
@@ -27,4 +36,4 @@ def run(dockfiles, ligands, out_dir="docking_results", **options):
     return run_screen(dockfiles, ligands, out_dir, **options)
 
 
-__all__ = ["LigandResult", "get_engine", "run"]
+__all__ = [*_pydock_all, "outdock", "run", "wrapper"]

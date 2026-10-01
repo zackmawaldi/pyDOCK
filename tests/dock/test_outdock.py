@@ -1,9 +1,10 @@
-"""Reading DOCK's output (pydock.dock.wrapper.outdock): the OUTDOCKs of the F90 DOCK this
-package builds and of a classic dock64, for the same 6 ligands, which must read the same."""
+"""Reading DOCK's output (pydock.dock.outdock): the OUTDOCKs of the F90 DOCK this package
+builds and of a classic dock64, for the same 6 ligands, which must read the same."""
 import gzip
 from pathlib import Path
 
-from pydock.dock.wrapper import make_indock, outdock
+from pydock.dock import outdock
+from pydock.dock.wrapper import make_indock
 
 DATA = Path(__file__).resolve().parent / "data"
 
@@ -18,11 +19,11 @@ def test_f90_and_dock64_outdock_read_the_same():
     assert len(f90) == len(dock64) == 474  # (a line per saved pose; B10 has none)
     key = lambda rows: [(r["mol"], r["name"], r["matched"], r["numscored"], r["source"]) for r in rows]
     assert key(f90) == key(dock64)  # (dock64 wraps long file names onto the next line)
-    totals = [(float(a["total"]), float(b["total"])) for a, b in zip(f90, dock64) if a["status"] == "ok"]
+    totals = [(a["total"], b["total"]) for a, b in zip(f90, dock64) if a["status"] == "ok"]
     assert [r["status"] for r in f90] == [r["status"] for r in dock64]
     assert max(abs(a - b) for a, b in totals) <= 0.02  # (the builds round differently)
     first = f90[0]
-    assert (first["name"], first["setnum"], first["matchnum"], first["total"]) == ("B100", "4", "67", "-22.86")
+    assert (first["name"], first["setnum"], first["matchnum"], first["total"]) == ("B100", 4, 67, -22.86)
     assert first["source"].endswith("B100.0.N.db2")
 
 
