@@ -116,16 +116,21 @@ The rebuilt programs match the legacy ones step by step (each program given the 
 | reduce, filt, dms, and all Python steps | none (byte-identical) |
 | chemgrid (`vdw.vdw`) | float32 rounding: relative ≤ 1e-4, median 8e-8 |
 | qnifft (`trim.electrostatics.phi`) | ≤ 0.011 kT/e (values span ±1000) |
-| solvmap (`ligand.desolv.*`) | 1 value in 210,000 differs, by 1 in the last printed digit |
+| solvmap (`ligand.desolv.*`) | 1 value in 210,000 differs, by 1 in the last printed digit (but see below) |
 | sphgen (`all_spheres.sph`) | coordinates within 1e-4 Å, but 0.5% of borderline spheres (43 of 7753) are kept or dropped differently |
 
 End to end, sphgen's differences change 2 of the 45 matching spheres (one moves 0.5 Å, one is
 replaced); with thin spheres off, they also change 27 of 120 low-dielectric spheres and so the
 electrostatic potential near them (median 0.01 kT/e, ≤ 41 kT/e at a few grid points). No gfortran
 setting (including x87 arithmetic) reproduces PGI's choices, and neither build is more correct
-than the other. The source-built programs were adopted as the reference (`controls/rebuilt`);
-`test_rebuilt_controls_match_legacy` keeps checking every file not downstream of sphgen against
-the legacy controls.
+than the other. The source-built programs were adopted as the reference (`controls/rebuilt`).
+This package keeps only those, now made from a public receptor ([05-testing.md](05-testing.md)).
+
+The test receptor of that comparison happened to have a grid whose rows end in a line of 2
+values. solvmap wrote a row's last values with `format(f6.3,$)`, which with gfortran puts more
+than two of them over two lines; DOCK reads them from one line, so it misread the desolvation
+grids of most other receptors (rows ending in 3 to 12 values). solvmap now writes them in one
+line, as the legacy programs did.
 
 ## Platform notes
 

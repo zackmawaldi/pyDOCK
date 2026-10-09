@@ -8,6 +8,7 @@ from dataclasses import fields
 import pandas as pd
 
 from pydock.prep.protein.common.files import Dir, create_relative_symlink
+from pydock.prep.protein.common.config import write_settings
 from pydock.prep.protein.dockopt.util import BEST_RETRODOCK_JOBS_DIR_NAME
 from pydock.prep.protein.dockopt.docking_configuration import DockingConfiguration
 from pydock.prep.protein.dockopt.jobs import OUTDOCK_FILE_NAME
@@ -111,12 +112,19 @@ class DockoptStepResultsManager(DockoptPipelineComponentResultsManager):
                 create=True,
                 reset=True,
             )  # create best job dockfiles dir
+            earlier = [f"{row[key.replace('.component_id', '.file_name')]} (step {row[key]})" for key in sorted(row.keys())
+                       if key.startswith("dock_files.") and key.endswith(".component_id") and row[key] != dc.component_id]
+            write_settings(best_job_dockfiles_dir.path,
+                           {key[len("parameters."):]: value for key, value in sorted(row.items()) if key.startswith("parameters.")},
+                           made_by=f"dockopt (step {dc.component_id}, configuration {dc.configuration_num})",
+                           note=f"Made in an earlier step, with that step's settings: {', '.join(earlier)}." if earlier else "")
 
             # create symbolic links instead of copying in order to save time & space
+            # (with rec.crg.pdb, xtal-lig.pdb, and the rec.pdb they were made from)
             dock_files = dc.get_dock_files(pipeline_component.pipeline_dir.path)
-            for field in fields(dock_files):
-                dock_file = getattr(dock_files, field.name)
-                create_relative_symlink(dock_file.path, os.path.join(best_job_dockfiles_dir.path, dock_file.name), target_is_directory=False)
+            receptor = os.path.join(os.path.dirname(dock_files.charged_receptor_file.path), "rec.pdb_1")
+            for path in [getattr(dock_files, field.name).path for field in fields(dock_files)] + [receptor]:
+                create_relative_symlink(path, os.path.join(best_job_dockfiles_dir.path, os.path.basename(path)), target_is_directory=False)
 
             indock_file = dc.get_indock_file(pipeline_component.pipeline_dir.path)
             create_relative_symlink(indock_file.path, os.path.join(best_job_dockfiles_dir.path, indock_file.name), target_is_directory=False)

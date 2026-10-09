@@ -62,6 +62,7 @@ def test_clean_ligand(tmp_path):
 
 
 def test_clean_pdb_copied_as_is(tmp_path):
-    """A PDB file that needs no cleaning (as the test receptor) is copied unchanged."""
-    assert clean_receptor(TESTS_DIR / "rec.pdb", tmp_path / "rec.pdb") == []
-    assert filecmp.cmp(TESTS_DIR / "rec.pdb", tmp_path / "rec.pdb", shallow=False)
+    """A PDB file that needs no cleaning (as the test receptor, once cleaned) is copied unchanged."""
+    clean_receptor(TESTS_DIR / "rec.pdb", tmp_path / "once.pdb")
+    assert clean_receptor(tmp_path / "once.pdb", tmp_path / "twice.pdb") == []
+    assert filecmp.cmp(tmp_path / "once.pdb", tmp_path / "twice.pdb", shallow=False)

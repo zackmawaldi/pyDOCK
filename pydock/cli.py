@@ -1,4 +1,4 @@
-"""The `pydock` command. Each subcommand calls the Python function of the same name:
+"""CLI `pydock` command. Each subcommand calls the Python function of the same name:
 
     pydock blastermaster new|run    pydock.blastermaster.new / run
     pydock dockopt new|run          pydock.dockopt.new / run
@@ -14,7 +14,7 @@ EXAMPLES = """\
 examples:
   pydock blastermaster run bm --rec rec.pdb --lig xtal-lig.pdb     # dock files in bm/dockfiles
   pydock zinc query --hac 17 25 --logp -1 3.5 --charge 0 --in-stock -o bundles.txt
-  pydock dock bm/dockfiles bundles.txt -o screen                   # download, dock, delete
+  pydock dock bm/dockfiles bundles.txt -o output/                   # download, dock, delete
   pydock dock bm/dockfiles ligands/ --engine fortran                # local db2 files, Fortran DOCK
 """
 
@@ -53,14 +53,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(prog="pydock", description="UCSF DOCK 3.8 from Python.",
                                      epilog=EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
+    
     parser.add_argument("-v", "--verbose", action="store_true", help="show debugging output")
     parser.add_argument("--version", action="version", version=f"ucsf-dock {__version__}")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     # --- blastermaster ---
-    bm = commands.add_parser("blastermaster", help="make dock files from a receptor and a ligand",
+    bm = commands.add_parser("blastermaster", help="make dock files from a receptor and a ligand PDBs",
                              description="Make DOCK's dock files (grids, matching spheres, INDOCK) from a "
-                                         "receptor and a crystal ligand.")
+                                         "receptor PDB and a crystal ligand PDB file.")
     bm_commands = bm.add_subparsers(dest="action", required=True, metavar="ACTION")
     new = bm_commands.add_parser("new", help="set up a job directory (then edit its blastermaster_config.yaml)")
     new.add_argument("job_dir", nargs="?", default="blastermaster_job")
@@ -91,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("job_dir", nargs="?", default=".")
     run.add_argument("--scheduler", choices=("local", "slurm", "sge"), default="local",
                      help="local: dock on this machine (default); slurm/sge: submit to a cluster")
-    run.add_argument("-j", "--n-jobs", type=int, default=1, help="docking runs at a time (local)")
+    run.add_argument("-j", "--n-jobs", type=int, default=1, help="dock files made and docking runs at a time (local)")
     run.add_argument("--dock-exec", help="DOCK executable (default: the one this package ships)")
     run.add_argument("--tmp-dir", help="for each docking run's files (default: $TMPDIR)")
     run.add_argument("--config", help="config file to use instead of the job's dockopt_config.yaml")
@@ -122,9 +123,9 @@ def build_parser() -> argparse.ArgumentParser:
                                            "download them.\n\n" + ZINC22_HELP,
                                formatter_class=argparse.RawDescriptionHelpFormatter)
     zinc_commands = zinc.add_subparsers(dest="action", required=True, metavar="ACTION")
-    q = zinc_commands.add_parser("query", help="list the bundles of a chemical space, with its size",
-                                 description="List the ZINC22 bundles of a chemical space and show how many "
-                                             "molecules and bytes it is (nothing is downloaded).\n\n" + ZINC22_HELP,
+    q = zinc_commands.add_parser("query", help="list bundles of ZINC22 matching criteria, and their estimated size",
+                                 description="List bundles of ZINC22 matching criteria and show how many "
+                                             "molecules and bytes it is (nothing is downloaded yet).\n\n" + ZINC22_HELP,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     q.add_argument("--hac", type=int, nargs="+", metavar="N", help="heavy atoms: N, or MIN MAX")
     q.add_argument("--logp", type=float, nargs=2, metavar=("MIN", "MAX"), help="logP range")
@@ -134,7 +135,7 @@ def build_parser() -> argparse.ArgumentParser:
     layer.add_argument("--in-stock", action="store_true", help="the in-stock layers only (a and g)")
     q.add_argument("--format", default="db2", choices=("db2", "mol2", "sdf", "pdbqt"))
     q.add_argument("--source", default="aws", choices=("aws", "https"),
-                   help="URLs on AWS (s3://zinc3d, default) or files.docking.org")
+                   help="URLs on AWS (s3://zinc3d, default) or files.docking.org (https://files.docking.org/3D)")
     q.add_argument("--refresh", action="store_true", help="get the molecule counts again (else cached for a week)")
     q.add_argument("-o", "--out", metavar="LIST", help="write the bundle URLs to this file")
     q.set_defaults(func=_zinc_query)
@@ -162,6 +163,7 @@ def build_parser() -> argparse.ArgumentParser:
                       help="numba: pyDOCK (default); fortran: the DOCK executable")
     dock.add_argument("--dock-exec", help="DOCK executable, e.g. a dock64 (implies --engine fortran)")
     dock.add_argument("--source", default="aws", choices=("aws", "https"), help="get ZINC files from AWS (default) or files.docking.org")
+    dock.add_argument("--outdock", action="store_true", help="also write DIR/OUTDOCK, in DOCK's own format")
     dock.add_argument("-j", "--n-jobs", type=int, help="docking processes (default: all CPUs)")
     dock.add_argument("--batch-size", type=int, default=16, help="db2 files per docking task")
     dock.add_argument("--piece-size", type=int, default=50, help="molecules per piece of a large db2 file")
@@ -211,7 +213,7 @@ def _zinc_download(a):
 def _dock(a):
     from pydock.dock import run
     out = run(a.dockfiles, a.ligands, a.out, engine=a.engine, indock=a.indock, dock_exec=a.dock_exec,
-              source=a.source, n_jobs=a.n_jobs, batch_size=a.batch_size, piece_size=a.piece_size,
+              source=a.source, outdock=a.outdock, n_jobs=a.n_jobs, batch_size=a.batch_size, piece_size=a.piece_size,
               buffer=a.buffer, download_threads=a.download_threads, retries=a.retries)
     print(f"Results in {out}/scores.csv.gz and {out}/poses.mol2.gz")
 

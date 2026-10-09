@@ -5,6 +5,7 @@ import io
 
 import pytest
 
+from pydock.dock import outdock
 from pydock.util.writer import ResultWriter
 
 
@@ -50,3 +51,17 @@ def test_unfinished_commit_is_cut_off(tmp_path):
     writer = ResultWriter(tmp_path, "run")
     assert writer.done == {"source-1"}
     assert [r["name"] for r in saved(tmp_path)] == ["a"]
+
+
+def test_outdock(tmp_path):
+    with ResultWriter(tmp_path, "run", outdock=True) as writer:
+        writer.write(rows("a", -10.0) + rows("b"))
+        writer.commit(["source-1"])
+    writer = ResultWriter(tmp_path, "run", outdock=True)  # (resumed: numbering goes on)
+    writer.write(rows("c", -5.0))
+    writer.commit(["source-2"])
+    writer.finish(1.5)
+    text = (tmp_path / "OUTDOCK").read_text()
+    assert [(row["mol"], row["name"], row["status"]) for row in outdock.read_outdock(text)] == \
+        [(1, "a", "ok"), (2, "b", "no_match"), (3, "c", "ok")]
+    assert outdock.is_complete(text) and text.splitlines()[0] == outdock.HEADER

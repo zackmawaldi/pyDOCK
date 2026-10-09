@@ -1,6 +1,6 @@
 """Docking, with pyDOCK (DOCK 3.8 in Python and numba) or the Fortran DOCK.
 
-pyDOCK's functions are these, as in pyDOCK itself:
+pyDOCK's functions are these:
 
     from pydock.dock import load_dockfiles, read_indock, read_db2, dock_ligand
     dockfiles = load_dockfiles("bm/dockfiles")

@@ -508,16 +508,10 @@ c  solgrid: grid of percent desolvation, based on displaced volume (dynamic)
          do 550 i = 0,n(1)
            do 350 j = 0,n(2)
              do 150 k = 0,n(3),13
-               if (k+12.le.n(3)) then
-                  write(16,761) (solgrid(i,j,kk),kk=k,k+12)
-               else
-                  if (k.le.n(3)-1) then
-                    write(16,762) (solgrid(i,j,kk),kk=k,n(3)-1)
-                  endif
-                  write(16,'(f6.3)') solgrid(i,j,n(3))
-               endif
+c  (a row's last values on one line, as DOCK reads them: written with
+c  format(f6.3,$), more than two of them went over two lines)
+               write(16,761) (solgrid(i,j,kk),kk=k,min(k+12,n(3)))
  761              format(13f6.3)    
- 762              format(f6.3,$)    
 150           continue
 350       continue     
 550     continue      

@@ -75,12 +75,15 @@ class DockResult:
     poses: list[DockedPose]  # ranked, best first (all saved; length <= number_save)
     dock_seconds: float = -1.0 # seconds spent in dock_ligand (matching + scoring + minimize)
 
-    def outdock_rows(self, source: str = "") -> list[dict]:
+    def outdock_rows(self, source: str = "", lig: Ligand | None = None) -> list[dict]:
         """This result as DOCK's OUTDOCK lists it: a dict per saved pose (a single one, without
         pose fields, if there is none), keyed as :mod:`pydock.dock.outdock` reads OUTDOCK.
-        ``source`` is the db2 file the molecule came from."""
+        ``source`` is the db2 file the molecule came from; ``lig``, the molecule, adds its heavy
+        atom count and charge."""
         molecule = {"name": self.name, "source": str(source), "status": self.status,
                     "matched": self.matched, "numscored": self.numscored, "seconds": self.dock_seconds}
+        if lig is not None:
+            molecule.update(hac=lig.total_heavy_atoms, charge=lig.total_charge)
         return [{**molecule, **{field: getattr(pose, field) for field in OUTDOCK_POSE_FIELDS}}
                 for pose in self.poses] or [molecule]
 

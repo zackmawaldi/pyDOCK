@@ -1,18 +1,19 @@
-"""Save docking results as they come: scores.csv.gz (a row per pose) and poses.mol2.gz.
+"""Save docking results as they come: scores.csv.gz (a row per pose), poses.mol2.gz, and, if
+asked, OUTDOCK (DOCK's own format, for the tools that read it).
 
 Results are DOCK's output, OUTDOCK rows and mol2 text, as both engines give it:
 
     with ResultWriter("screen") as writer:
         for lig in read_db2(path):                                 # pyDOCK
             result = dock_ligand(lig, dockfiles, params)
-            writer.write(result.outdock_rows(source=path), format_poses_mol2(result, lig))
+            writer.write(result.outdock_rows(path, lig), format_poses_mol2(result, lig))
         writer.write(*wrapper.dock(dockfiles_dir, db2_files))      # the Fortran DOCK
         writer.commit(["batch-1"])                                 # saved; "batch-1" is done
 
-Each commit appends one gzip member to both files (`zcat` and pandas read them as one file)
-and records the ids it completes, with both files' sizes, in progress.tsv. Reopened after a
-crash, the files are cut back to their last commit, so a batch is either saved or redone, never
-half-saved or saved twice; `done` tells which ids are saved.
+Each commit appends to every file (one gzip member to each .gz: `zcat` and pandas read them as
+one file) and records the ids it completes, with the files' sizes, in progress.tsv. Reopened
+after a crash, the files are cut back to their last commit, so a batch is either saved or
+redone, never half-saved or saved twice; `done` tells which ids are saved.
 """
 from __future__ import annotations
 
@@ -23,81 +24,102 @@ import os
 from pathlib import Path
 from typing import Iterable
 
+from pydock.dock.outdock import HEADER, end_lines, format_line
+
 COLUMNS = ("name", "source", "status", "rank", "total", "electrostatic", "van_der_waals",
            "polar_desolv", "apolar_desolv", "total_strain", "max_strain", "setnum", "matchnum",
            "matched", "numscored", "seconds")
 SCORES_FILE_NAME = "scores.csv.gz"
 POSES_FILE_NAME = "poses.mol2.gz"
+OUTDOCK_FILE_NAME = "OUTDOCK"
 PROGRESS_FILE_NAME = "progress.tsv"
 FAILED_FILE_NAME = "failed.tsv"
 
 
 class ResultWriter:
-    """Appends docking results to `out_dir`/scores.csv.gz and poses.mol2.gz, resumably.
+    """Appends docking results to `out_dir`/scores.csv.gz, poses.mol2.gz and (with `outdock`)
+    OUTDOCK, resumably.
 
     `run_info` describes the run (e.g. the engine and dock files); resuming a directory written
     with different `run_info` is refused, so results of two setups are never mixed.
     """
 
-    def __init__(self, out_dir, run_info: str = ""):
+    def __init__(self, out_dir, run_info: str = "", *, outdock: bool = False):
         self.out_dir = Path(out_dir)
         self.out_dir.mkdir(parents=True, exist_ok=True)
-        self.scores_path = self.out_dir / SCORES_FILE_NAME
-        self.poses_path = self.out_dir / POSES_FILE_NAME
+        names = [SCORES_FILE_NAME, POSES_FILE_NAME] + ([OUTDOCK_FILE_NAME] if outdock else [])
+        self.paths = [self.out_dir / name for name in names]
         self.progress_path = self.out_dir / PROGRESS_FILE_NAME
         self.failed_path = self.out_dir / FAILED_FILE_NAME
         self.done: set = set()
-        self._rows: list = []
-        self._mol2: list = []
+        self.molecules = 0  # (numbered in OUTDOCK, across commits)
+        self._texts = [[] for _ in self.paths]  # (to append to each file at the next commit)
+        self._source = None  # (OUTDOCK's current db2 file)
 
-        header = f"# {run_info}".replace("\n", " ")
+        header = f"# {run_info} outdock={outdock}".replace("\n", " ")
         if self.progress_path.is_file():
             self._resume(header)
         else:
-            for path in (self.scores_path, self.poses_path):
+            for path in self.paths:
                 path.unlink(missing_ok=True)
-            self._append(self.scores_path, _csv([COLUMNS]))
-            with open(self.progress_path, "w") as f:
-                f.write(f"{header}\n")
-                f.write(f"\t{self.scores_path.stat().st_size}\t0\n")  # (sizes after the header)
-                _sync(f)
+            self._texts[0].append(_csv([COLUMNS]))
+            if outdock:
+                self._texts[2].append(HEADER + "\n")
+            self.progress_path.write_text(f"{header}\n")
+            self.commit()
 
     def _resume(self, header):
-        with open(self.progress_path) as f:
-            lines = f.read().splitlines()
+        lines = self.progress_path.read_text().splitlines()
         if lines[0] != header:
             raise ValueError(f"{self.out_dir} holds results of another run ({lines[0][2:]}); use another output directory")
-        sizes = None
         for line in lines[1:]:
-            fields = line.split("\t")
-            if len(fields) == 3 and fields[1].isdigit() and fields[2].isdigit():
+            fields = line.split("\t")  # (id, the files' sizes, molecules)
+            if len(fields) == len(self.paths) + 2 and all(field.isdigit() for field in fields[1:]):
+                *sizes, self.molecules = map(int, fields[1:])
                 if fields[0]:
                     self.done.add(fields[0])
-                sizes = int(fields[1]), int(fields[2])
-        for path, size in zip((self.scores_path, self.poses_path), sizes):
-            if not path.exists():
-                path.touch()
+        for path, size in zip(self.paths, sizes):
+            path.touch()
             if path.stat().st_size != size:  # (an unfinished commit: cut it off)
                 os.truncate(path, size)
 
     def write(self, rows, mol2: str = "") -> None:
         """Buffer OUTDOCK rows (dicts, see pydock.dock.outdock) and their poses' mol2 text,
         saved by the next commit."""
-        self._rows += [[_format(row.get(column)) for column in COLUMNS] for row in rows]
-        if mol2:
-            self._mol2.append(mol2)
+        self._texts[0].append(_csv([[_format(row.get(column)) for column in COLUMNS] for row in rows]))
+        self._texts[1].append(mol2)
+        if len(self.paths) > 2:
+            self._texts[2] += [line + "\n" for row in rows for line in self._outdock_lines(row)]
+
+    def _outdock_lines(self, row):
+        if row.get("source") != self._source:  # (as DOCK notes it opens each db2 file)
+            if self._source is not None:
+                yield f" close the file: {self._source}"
+            self._source = row.get("source")
+            yield f" open the file: {self._source}"
+        if row["status"] not in ("skipped", "no_molecules"):
+            self.molecules += row.get("rank") in (None, 1)  # (a molecule's first line)
+        if row["status"] != "no_molecules":
+            yield format_line(row, self.molecules)
 
     def commit(self, ids: Iterable[str] = ()) -> None:
         """Save what was written since the last commit, and mark `ids` as done."""
-        self._append(self.scores_path, _csv(self._rows))
-        self._append(self.poses_path, "".join(self._mol2))
-        self._rows, self._mol2 = [], []
-        ids = list(ids) or [""]
-        sizes = f"{self.scores_path.stat().st_size}\t{self.poses_path.stat().st_size if self.poses_path.exists() else 0}"
+        for path, texts in zip(self.paths, self._texts):
+            _append(path, "".join(texts))
+            texts.clear()
+        numbers = "\t".join([str(path.stat().st_size) for path in self.paths] + [str(self.molecules)])
         with open(self.progress_path, "a") as f:
-            f.writelines(f"{i}\t{sizes}\n" for i in ids)
+            f.writelines(f"{i}\t{numbers}\n" for i in list(ids) or [""])
             _sync(f)
         self.done.update(i for i in ids if i)
+
+    def finish(self, seconds: float = 0.0) -> None:
+        """End OUTDOCK as DOCK does when a run is complete (a rerun takes the end back off)."""
+        if len(self.paths) > 2:
+            if self._source is not None:
+                self._texts[2].append(f" close the file: {self._source}\n")
+            _append(self.paths[2], "".join(self._texts[2]) + end_lines(seconds))
+            self._texts[2].clear()
 
     def fail(self, ids: Iterable[str], error: str) -> None:
         """Record that `ids` failed (they are not done: a rerun tries them again)."""
@@ -106,7 +128,7 @@ class ResultWriter:
             f.writelines(f"{i}\t{error}\n" for i in ids)
 
     def close(self) -> None:
-        if self._rows or self._mol2:
+        if any(any(texts) for texts in self._texts):
             self.commit()
 
     def __enter__(self):
@@ -117,12 +139,13 @@ class ResultWriter:
             self.close()
         return False
 
-    @staticmethod
-    def _append(path, text):
-        with open(path, "ab") as f:
-            if text:
-                f.write(gzip.compress(text.encode(), compresslevel=6))
-            _sync(f)
+
+def _append(path, text):
+    """Append text to a file (as one gzip member to a .gz file), and sync it to disk."""
+    with open(path, "ab") as f:
+        if text:
+            f.write(gzip.compress(text.encode(), compresslevel=6) if path.suffix == ".gz" else text.encode())
+        _sync(f)
 
 
 def _sync(f):

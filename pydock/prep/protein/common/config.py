@@ -1,4 +1,5 @@
 import logging
+import os
 import itertools
 
 import yaml
@@ -172,3 +173,29 @@ def update_config_file(config_file_path, overrides):
     merge(config, overrides)
     with open(config_file_path, "w") as f:
         yaml.safe_dump(config, f, sort_keys=False)
+
+
+SETTINGS_FILE_NAME = "settings.yaml"
+
+
+def write_settings(dockfiles_dir, settings: dict, made_by: str, note: str = "") -> None:
+    """Record the settings the dock files of `dockfiles_dir` were made with, in settings.yaml.
+
+    `settings` is a nested dict, or a flat one with dotted keys ("thin_spheres_elec.use");
+    `note` is added to the comment at the top.
+    """
+    from pydock import __version__
+
+    nested = {}
+    for key, value in settings.items():
+        *parents, name = key.split(".")
+        group = nested
+        for parent in parents:
+            group = group.setdefault(parent, {})
+        value = value.value if isinstance(value, Parameter) else value
+        value = value.item() if hasattr(value, "item") else value  # (numpy -> Python)
+        group[name] = None if value != value else value  # (NaN: not set)
+    with open(os.path.join(dockfiles_dir, SETTINGS_FILE_NAME), "w") as f:
+        f.write(f"# The settings these dock files were made with, by {made_by} (ucsf-dock {__version__}).\n")
+        f.write(f"# {note}\n" if note else "")
+        yaml.safe_dump(nested, f, sort_keys=False)

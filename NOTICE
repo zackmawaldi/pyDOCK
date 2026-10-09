@@ -1,7 +1,7 @@
 ucsf-dock brings together, in one package:
 
 pydock/dock/pyDOCK/
-    pyDOCK, DOCK 3.8 reimplemented in Python with numba: /nfs/home/zack/software/pyDOCK
+    pyDOCK, DOCK 3.8 reimplemented in Python with numba: the pyDOCK repository
     (pyDOCK/, commit 4f86aa1). Changes: format_poses_mol2 (mol2 text, for appending),
     DockResult.outdock_rows (results as OUTDOCK rows), find_dockfiles and DOCKFILE_NAMES (how
     dock files are found, also used for the Fortran DOCK), iter_poses reads .mol2.gz,

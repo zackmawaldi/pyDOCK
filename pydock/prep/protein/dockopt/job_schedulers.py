@@ -351,7 +351,8 @@ class LocalJobScheduler(JobScheduler):
 
     `submit` returns once every task has run (`n_jobs` at a time), so nothing is ever on the
     queue. Each docking task runs `rundock.run_docking_task`, the Python version of the
-    cluster's rundock.bash (the `script_path` given is not used).
+    cluster's rundock.bash (the `script_path` given is not used). `run_steps` runs blaster
+    steps (making dock files), `n_jobs` at a time too.
     """
 
     def __init__(self, n_jobs: int = 1) -> None:
@@ -381,6 +382,19 @@ class LocalJobScheduler(JobScheduler):
         step_instance.run()
         return CompletedProcess(args=str(job_name), returncode=0, stdout="", stderr="")
 
+    def run_steps(self, steps) -> None:
+        """Run blaster steps that do not depend on one another, `n_jobs` at a time (in
+        processes: some steps are Python, not programs)."""
+        if self.n_jobs == 1 or len(steps) < 2:
+            for step in steps:
+                step.run()
+            return
+        import multiprocessing
+        from concurrent.futures import ProcessPoolExecutor
+        logger.info(f"Running {len(steps)} blaster steps, {self.n_jobs} at a time")
+        with ProcessPoolExecutor(min(self.n_jobs, len(steps)), mp_context=multiprocessing.get_context("spawn")) as pool:
+            list(pool.map(_run_step, steps))
+
     def job_is_on_queue(self, job_name: str) -> bool:
         return False
 
@@ -389,3 +403,7 @@ class LocalJobScheduler(JobScheduler):
 
 
 SCHEDULERS = {"local": LocalJobScheduler, "slurm": SlurmJobScheduler, "sge": SGEJobScheduler}
+
+
+def _run_step(step):
+    step.run()

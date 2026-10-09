@@ -1,17 +1,19 @@
-"""Run a compiled DOCK 3.8: the F90 version this package ships, or a classic dock64.
+"""Run a compiled DOCK 3.8 via wrapper: the F90 version this package builds from native/dock,
+or a classic pre-compiled dock64.
 
     from pydock.dock import wrapper
     rows, mol2 = wrapper.dock("bm/dockfiles", ["a.db2.gz", "b.db2.gz"])
 
 `rows` is DOCK's OUTDOCK (a dict per saved pose, see pydock.dock.outdock), `mol2` the poses it
-wrote (test.mol2.gz). The wrapper follows the classic DOCK's rules, and the F90 version this
+wrote (test.mol2.gz). The wrapper follows DOCK classic rules, and the F90 version this
 package builds reads and writes the same, so either runs the same way:
   * file paths of at most 80 characters (longer ones are linked to under a short name)
   * the dock files are found in the dock files directory by DOCK's names (as pyDOCK finds them)
   * DOCK exits with status 0 even when it stops on an error, so OUTDOCK is checked instead
 The INDOCK is passed on as it is, except for the file paths and two output-only keywords the
 wrapper sets itself (OUTPUT_KEYWORDS). F90-only options such as `rank_by_energy` work with the
-F90 version; dock64 stops on them, as on any keyword it does not know.
+F90 version; dock64 stops with an error on them ("keyword not recognized"), as on any keyword it
+does not know, and dock() raises it.
 """
 from __future__ import annotations
 
@@ -43,7 +45,7 @@ def dock(dockfiles, db2_files, *, indock=None, dock_exec=None, work_dir=None) ->
     indock_text = Path(indock or Path(dockfiles) / "INDOCK").read_text()
     with nullcontext(work_dir) if work_dir else tempfile.TemporaryDirectory(prefix="pydock_dock_") as work:
         os.makedirs(work, exist_ok=True)
-        files = {key: short_path(path, work, "dockfiles") for key, path in find_dockfiles(dockfiles).items()}
+        files = {key: short_path(os.path.abspath(path), work, "dockfiles") for key, path in find_dockfiles(dockfiles).items()}
         names = {short_path(os.path.abspath(path), work, "ligands", f"{i:05d}"): str(path)
                  for i, path in enumerate(db2_files)}  # (the name DOCK reads -> the file as given)
         with open(os.path.join(work, "split_database_index"), "w") as f:

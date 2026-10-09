@@ -45,7 +45,7 @@ from pydock.prep.protein.blastermaster.steps.ligand_desolvation import (
 from pydock.prep.protein.blastermaster.steps.visualization import VisualizationStep
 from pydock.prep.protein.blastermaster.config import BlastermasterParametersConfiguration
 from pydock.prep.protein.common.util import get_dataclass_as_dict, unpack_step_params
-from pydock.prep.protein.common.config import flatten_and_parameter_cast_param_dict
+from pydock.prep.protein.common.config import flatten_and_parameter_cast_param_dict, write_settings
 from pydock.prep.protein.common.files import (
     Dir,
     File,
@@ -616,9 +616,9 @@ class Blastermaster:
         for step in steps:
             step.run()
 
-        # copy dock files to dock files directory
+        # copy dock files (with rec.crg.pdb, xtal-lig.pdb, and the rec.pdb they were made from) to dock files directory
         logger.info("Copying dock files to dock files directory")
-        for dock_file in astuple(blaster_files.dock_files):
+        for dock_file in astuple(blaster_files.dock_files) + (blaster_files.receptor_file,):
             dock_file_path = os.path.join(dock_files_dir.path, dock_file.name)
             File.copy_file(dock_file.path, dock_file_path)
             if dock_file.identifier not in BINARY_DOCK_FILE_IDENTIFIERS:
@@ -637,5 +637,6 @@ class Blastermaster:
         indock_file.write(
             blaster_files.dock_files, indock_file_generation_flat_param_dict, dock_files_dir.name
         )
+        write_settings(dock_files_dir.path, flat_param_dict, made_by="blastermaster")
         return dock_files_dir.path
 

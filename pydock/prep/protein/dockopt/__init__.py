@@ -25,8 +25,8 @@ def new(job_dir="dockopt_job", receptor=None, ligand=None, actives=None, decoys=
 def run(job_dir=".", *, scheduler="local", n_jobs=1, dock_exec=None, temp_dir=None, config=None, **options):
     """Run a job; returns its path (results in results.csv and report.html).
 
-    `scheduler` "local" docks here, `n_jobs` runs at a time; "slurm" or "sge" submit to a
-    cluster. `dock_exec` is the DOCK to run (default: the one this package ships; a classic
+    `scheduler` "local" runs here, `n_jobs` at a time (making dock files, and docking); "slurm"
+    or "sge" submit to a cluster. `dock_exec` is the DOCK to run (default: the one this package ships; a classic
     dock64 works too). `config` is a YAML file to use instead of the job's dockopt_config.yaml,
     or a nested dict of values to change in it. `options`: see Dockopt.run.
     """

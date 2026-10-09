@@ -1,8 +1,4 @@
-definitions:
-  steps:
-    list(include('step_list_item'), min=1)
-  sequences:
-    list(include('sequence_list_item'), min=1)
+definitions: map(required=False)  # (YAML anchors to reuse in the pipeline)
 pipeline:
   top_n: num()
   criterion: str()

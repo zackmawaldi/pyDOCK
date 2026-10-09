@@ -5,7 +5,6 @@
     pydock.zinc           find ZINC22 ligands (counts, sizes, bundle lists) and download them
     pydock.dock           dock ligands, with the numba DOCK or the Fortran DOCK
 
-Each is imported when first used, so `import pydock` stays fast.
 """
 import importlib
 

@@ -41,6 +41,8 @@ def test_end_to_end(tmp_path, config_name):
     control_dir = CONTROLS_DIR / "rebuilt" / config_name
     produced = run_job(tmp_path, config_name)
     assert_matches_controls(produced, control_dir, set(control_files(control_dir)))
+    dockfiles = {p.name for p in (tmp_path / "job" / "dockfiles").iterdir()}
+    assert {"rec.pdb", "rec.crg.pdb", "xtal-lig.pdb", "settings.yaml"} <= dockfiles
 
 
 @pytest.mark.parametrize("config_name", CONFIGS)

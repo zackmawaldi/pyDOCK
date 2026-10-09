@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
-from ..util.streaming import fetch, is_archive, is_url, read_sources, source_label, split_db2, to_source
+from ..util.streaming import fetch, is_archive, is_url, read_sources, split_db2, to_source
 from ..util.writer import ResultWriter
 from . import wrapper
 from .pyDOCK.grids import find_dockfiles
@@ -44,13 +44,14 @@ class Job:
 
 
 def run(dockfiles, ligands, out_dir="docking_results", *, engine="numba", indock=None, dock_exec=None,
-        source="aws", n_jobs=None, batch_size=16, piece_size=50, buffer=8, download_threads=4,
-        retries=8) -> Path:
+        source="aws", outdock=False, n_jobs=None, batch_size=16, piece_size=50, buffer=8,
+        download_threads=4, retries=8) -> Path:
     """Dock every molecule of `ligands` into `dockfiles`; returns `out_dir`.
 
     `ligands`: sources as read by pydock.util.streaming.read_sources (files, directories,
     bundles, URLs, lists of them). `engine`: "numba" or "fortran" (`dock_exec`: which DOCK).
-    `source`: fetch ZINC files from "aws" or "https" (files.docking.org). `n_jobs`: docking
+    `source`: fetch ZINC files from "aws" or "https" (files.docking.org). `outdock`: also write
+    the results as DOCK's OUTDOCK (out_dir/OUTDOCK), for the tools that read it. `n_jobs`: docking
     processes (default: all CPUs). `batch_size`: db2 files per docking task; `piece_size`:
     molecules per piece of a large single db2 file; `buffer`: sources on disk at once.
     Rerunning with the same `out_dir` skips the sources already saved.
@@ -73,7 +74,8 @@ def run(dockfiles, ligands, out_dir="docking_results", *, engine="numba", indock
     run_info = f"engine={engine} dock_exec={dock_exec or ''} dockfiles={dockfiles} indock={indock}"
     out_dir = Path(out_dir)
 
-    with ResultWriter(out_dir, run_info) as writer:
+    start = time.time()
+    with ResultWriter(out_dir, run_info, outdock=outdock) as writer:
         todo = [s for s in sources if s not in writer.done]
         logger.info(f"{len(sources):,} sources, {len(sources) - len(todo):,} already done: docking "
                     f"{len(todo):,} with {engine}, {n_jobs} at a time -> {out_dir}")
@@ -85,6 +87,7 @@ def run(dockfiles, ligands, out_dir="docking_results", *, engine="numba", indock
                           piece_size, buffer, download_threads, retries)
             finally:
                 shutil.rmtree(tmp_root, ignore_errors=True)
+        writer.finish(time.time() - start)
     return out_dir
 
 
@@ -109,13 +112,10 @@ def _prepare(job, tmp_root, batch_size, piece_size, retries):
     job.tmp = tmp_root / uuid.uuid4().hex[:12]
     files = []
     for i, source in enumerate(job.sources):
-        paths = [Path(os.path.abspath(p)) for p in fetch(source, job.tmp / str(i), retries=retries)]
-        for path in paths:
-            if len(paths) > 1 or is_archive(Path(source)):
-                job.labels[str(path)] = f"{source_label(source)}/{path.name}"
-            else:
-                job.labels[str(path)] = source
-        files += paths
+        for path, label in fetch(source, job.tmp / str(i), retries=retries):
+            path = Path(os.path.abspath(path))
+            job.labels[str(path)] = label
+            files.append(path)
     if len(files) == 1 and (is_url(job.sources[0]) or files[0].stat().st_size > SPLIT_DB2_LARGER_THAN):
         pieces = [Path(os.path.abspath(p)) for p in split_db2(files[0], job.tmp / "pieces", piece_size)]
         job.labels.update({str(p): job.labels[str(files[0])] for p in pieces})
@@ -233,7 +233,7 @@ def _dock_with_pydock(dockfiles, params, db2_files):
             except Exception as e:
                 rows.append({"name": lig.name, "source": str(path), "status": f"error: {type(e).__name__}: {e}"})
                 continue
-            rows += result.outdock_rows(source=path)
+            rows += result.outdock_rows(path, lig)
             written = replace(result, poses=result.poses[: params.number_write])  # (as DOCK writes)
             mol2.append(format_poses_mol2(written, lig, number=number, ligand_source_file=str(path),
                                           score_max=params.mol2_score_max))

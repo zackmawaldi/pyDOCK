@@ -185,7 +185,7 @@ class Dockopt:
     ) -> str:
         """Run a DockOpt job; returns the job directory.
 
-        `scheduler` "local" runs everything on this machine (`n_jobs` docking runs at a time);
+        `scheduler` "local" runs everything on this machine (`n_jobs` at a time: dock files made, docking runs);
         "slurm" and "sge" submit to a cluster. `dock_exec` is the DOCK to run (default: the one
         this package ships), e.g. a classic dock64. `temp_dir` holds each docking run's files
         (default: $TMPDIR, else the system's temporary directory).
@@ -530,7 +530,8 @@ class DockoptStep(PipelineComponent):
                             file_name=graph.nodes[node_id]['blaster_file'].name,
                             node_id=node_id,
                         ) for identifier, node_id in partial_dock_file_nodes_combination_dict.items()},
-                        **{identifier: coord for identifier, coord in asdict(last_component_dc.dock_file_coordinates).items() if identifier not in partial_dock_file_nodes_combination_dict},
+                        **{field.name: getattr(last_component_dc.dock_file_coordinates, field.name)  # (not asdict: it turns them into dicts)
+                           for field in fields(last_component_dc.dock_file_coordinates) if field.name not in partial_dock_file_nodes_combination_dict},
                     }
                     dock_file_coordinates = DockFileCoordinates(**dock_file_coordinates_kwargs)
                     partial_dc_kwargs = {
@@ -772,16 +773,17 @@ class DockoptStep(PipelineComponent):
                         else:
                             steps_to_run_sequentially.append(step_instance)
             
-            for step_instance, step_id in steps_to_run_scheduler:
-                logger.info(f"Submitting {step_instance.__class__.__name__} to the scheduler")
-                scheduler.submit_single_step(step_instance, job_name=f"blaster_step_{step_id}", job_timeout_minutes=job_timeout_minutes)  # (SGE: names start with a letter)
-            
-            for step_instance in steps_to_run_sequentially:
-                step_instance.run()
-
-            while any(scheduler.job_is_on_queue(f"blaster_step_{step_id}") for _, step_id in steps_to_run_scheduler):
-                logger.info(f"Waiting for jobs to complete...")
-                time.sleep(15)
+            if isinstance(scheduler, LocalJobScheduler):  # (all of this level's steps, n_jobs at a time)
+                scheduler.run_steps([step for step, _ in steps_to_run_scheduler] + steps_to_run_sequentially)
+            else:
+                for step_instance, step_id in steps_to_run_scheduler:
+                    logger.info(f"Submitting {step_instance.__class__.__name__} to the scheduler")
+                    scheduler.submit_single_step(step_instance, job_name=f"blaster_step_{step_id}", job_timeout_minutes=job_timeout_minutes)  # (SGE: names start with a letter)
+                for step_instance in steps_to_run_sequentially:
+                    step_instance.run()
+                while any(scheduler.job_is_on_queue(f"blaster_step_{step_id}") for _, step_id in steps_to_run_scheduler):
+                    logger.info(f"Waiting for jobs to complete...")
+                    time.sleep(15)
             
             next_nodes = []
             for node in current_nodes:

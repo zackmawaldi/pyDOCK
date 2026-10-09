@@ -163,22 +163,22 @@ def download(url: str, dest: Path, retries: int = 8, timeout: float = 120) -> Pa
 
 
 def fetch(source: str, dest_dir: Path, retries: int = 8) -> list:
-    """The db2 files of a source, as local paths: downloaded into `dest_dir` if it is a URL,
-    and extracted there if it is an archive (the archive itself is then deleted if downloaded)."""
+    """The db2 files of a source, as (local path, label) pairs: downloaded into `dest_dir` if
+    it is a URL, and extracted there if it is an archive (then deleted, if downloaded). A db2
+    file's label is the source itself; an archive member's is "<archive name>/<member name>"."""
     dest_dir = Path(dest_dir)
-    if not is_url(source):
-        path = Path(source)
-        return extract_db2(path, dest_dir / "x") if is_archive(path) else [path]
 
     def get():
-        path = download(source, dest_dir / source.split("?", 1)[0].rsplit("/", 1)[-1], retries=1)
-        if is_archive(path):
-            files = extract_db2(path, dest_dir / "x")
+        path = Path(source) if not is_url(source) else \
+            download(source, dest_dir / source.split("?", 1)[0].rsplit("/", 1)[-1], retries=1)
+        if not is_archive(path):
+            return [(path, source)]
+        members = [(member, f"{source_label(source)}/{member.name}") for member in extract_db2(path, dest_dir / "x")]
+        if is_url(source):
             path.unlink()
-            return files
-        return [path]
+        return members
 
-    return retry(get, retries, what=f"download of {source}")
+    return retry(get, retries, what=f"download of {source}") if is_url(source) else get()
 
 
 def is_archive(path: Path) -> bool:

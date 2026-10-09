@@ -59,9 +59,11 @@ def test_bundles_and_pieces(tmp_path):
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
-    files = streaming.fetch(str(archive), tmp_path / "work")
+    fetched = streaming.fetch(str(archive), tmp_path / "work")
+    files = [path for path, _ in fetched]
     assert [f.name for f in files] == ["one.db2", "two.db2"] and archive.exists()
-    assert streaming.source_label(str(archive)) == "H17P200-N-xaa"
+    assert [label for _, label in fetched] == ["H17P200-N-xaa/one.db2", "H17P200-N-xaa/two.db2"]
+    assert streaming.fetch(str(files[0]), tmp_path / "work") == [(files[0], str(files[0]))]
 
     pieces = streaming.split_db2(files[0], tmp_path / "pieces", 2)
     assert [gzip.open(p, "rt").read() for p in pieces] == ["M a\nA 1\nE\nM b\nA 1\nE\n", "M c\nA 1\nE\n"]

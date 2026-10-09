@@ -6,8 +6,6 @@ import csv
 import gzip
 import io
 import os
-import re
-import shutil
 from pathlib import Path
 
 import pytest
@@ -15,26 +13,15 @@ import pytest
 import pydock
 from pydock.dock import dock_ligand, load_dockfiles, read_db2, read_indock, wrapper
 
-TESTS_DIR = Path(__file__).resolve().parents[1]
-DATA = TESTS_DIR / "dock" / "data"
-CONTROLS = TESTS_DIR / "blastermaster" / "controls" / "rebuilt" / "default"
-VDW_PARAMETERS = Path(pydock.__file__).parent / "prep" / "protein" / "blastermaster" / "defaults" / "vdw.parms.amb.mindock"
+from make_data import DATA, make_dockfiles
+
 LIGANDS = sorted((DATA / "ligands").glob("*.db2.gz"))
 TOLERANCE = 0.03  # kcal/mol: rounding (2 decimals) and floating point differences between builds
 
 
 @pytest.fixture(scope="module")
 def dockfiles(tmp_path_factory):
-    """The test receptor's dock files (blastermaster's controls), with an INDOCK without
-    minimization (which is random)."""
-    directory = tmp_path_factory.mktemp("dockfiles")
-    for name in ("trim.electrostatics.phi", "phi.size", "vdw.vdw", "vdw.bmp", "ligand.desolv.heavy",
-                 "ligand.desolv.hydrogen", "matching_spheres.sph"):
-        shutil.copy(CONTROLS / name, directory)
-    shutil.copy(VDW_PARAMETERS, directory)
-    indock = (CONTROLS / "INDOCK").read_text()
-    (directory / "INDOCK").write_text(re.sub(r"(?m)^minimize\s+\S+", f"{'minimize':<30}no", indock))
-    return directory
+    return make_dockfiles(tmp_path_factory.mktemp("dockfiles"))
 
 
 def reference():
@@ -60,8 +47,9 @@ def test_pydock(dockfiles):
     check([row for path, result in results for row in result.outdock_rows(source=path)])
 
 
-def test_fortran(dockfiles, tmp_path):
-    rows, mol2 = wrapper.dock(dockfiles, LIGANDS, work_dir=tmp_path)
+def test_fortran(dockfiles, tmp_path, monkeypatch):
+    monkeypatch.chdir(dockfiles.parent)  # (dock files given relative to here, as on the command line)
+    rows, mol2 = wrapper.dock(dockfiles.name, LIGANDS, work_dir=tmp_path)
     assert all(row["status"] == "ok" for row in rows) and mol2.count("@<TRIPOS>MOLECULE") == len(rows)
     assert (tmp_path / "OUTDOCK").is_file()  # (DOCK's files, kept in work_dir)
     check(rows)

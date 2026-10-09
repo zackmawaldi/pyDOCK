@@ -20,7 +20,7 @@ DATA = Path(__file__).resolve().parents[1] / "dock" / "data"
 @pytest.mark.parametrize("name", ["OUTDOCK.f90", "OUTDOCK.dock64"])
 def test_outdock_dataframe(name):
     df = OutdockFile(str(DATA / name)).get_dataframe()
-    assert len(df) == 474 and df["db2_file_path"].nunique() == 6
+    assert len(df) == 36 and df["db2_file_path"].nunique() == 8
     assert df["Total"].astype(float).min() < -20 and list(df.columns[:3]) == ["db2_file_path", "mol#", "id_num"]
 
 

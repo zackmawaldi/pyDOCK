@@ -1,7 +1,7 @@
 """DOCK's output: the OUTDOCK score lines and the poses in test.mol2.gz.
 
-OUTDOCK is read as the classic DOCK 3.8 (dock64) writes it, which the F90 DOCK this package
-ships writes too. Each molecule line becomes a dict ("row") keyed by the field names below,
+OUTDOCK is read (and written) as the classic DOCK 3.8 (dock64) writes it, which the F90 DOCK
+this package ships writes too. Each molecule line becomes a dict ("row") keyed by the field names below,
 the same keys pyDOCK's DockResult.outdock_rows gives, so both engines' results are saved and
 compared alike. Score lines are sliced by column (the `outdockline` format of search.f90), not
 split on whitespace: two fields touch (vdW and psol, r_hyd and Total), and values that do not
@@ -30,8 +30,12 @@ ERROR_LINE_FIELDS = (
 END_MARKER = "elapsed time (sec):"  # (the last line of a finished run)
 # lines naming the db2 file the following molecules come from (a long name wraps to the next line)
 SOURCE_PREFIXES = ("Input ligand:", "open the file:")
+SKIPPED_PREFIX = "skipping molecule:"  # (a molecule DOCK could not read)
 STATUS_ALIASES = {"No viable poses.  Grids might be too small.": "no_viable_poses"}
 TEXT_FIELDS = ("name", "flexiblecode", "status")
+HEADER = ("  mol#           id_num     flexiblecode  matched    nscored    time hac    setnum    matnum"
+          "   rank charge    elect +  gist +   vdW + psol +  asol + tStrain + mStrain + rec_d + r_hyd"
+          " =    Total")
 
 
 def is_complete(text: str) -> bool:
@@ -50,8 +54,8 @@ def read_outdock(text: str) -> list[dict]:
     Pose lines give every field of LINE_FIELDS and status "ok"; molecules without a pose give
     those of ERROR_LINE_FIELDS (status is DOCK's reason, e.g. "no_match"). Values are numbers
     (None where blank or `*****`), except for the TEXT_FIELDS; `source` is the db2 file the
-    molecule was read from. A db2 file DOCK read no molecule from gets a row with status
-    "no_molecules".
+    molecule was read from. A molecule DOCK could not read gets a row with status "skipped",
+    and a db2 file DOCK read no molecule from a row with status "no_molecules".
     """
     rows = []
     sources = []
@@ -67,6 +71,8 @@ def read_outdock(text: str) -> list[dict]:
                 sources.append(source)
         elif stripped.startswith("mol#"):
             in_table = True
+        elif stripped.startswith(SKIPPED_PREFIX):
+            rows.append({"name": stripped[len(SKIPPED_PREFIX):].split()[0], "source": source, "status": "skipped"})
         elif in_table and line[:6].strip().isdigit() and len(line) > 23:
             fields = LINE_FIELDS if len(line) >= POSE_LINE_LENGTH else ERROR_LINE_FIELDS
             row = {name: line[start:end].strip() for name, start, end in fields}
@@ -78,6 +84,35 @@ def read_outdock(text: str) -> list[dict]:
     rows += [{"name": Path(s).name, "source": s, "status": "no_molecules"}
              for s in dict.fromkeys(sources) if s not in read]
     return rows
+
+
+def format_line(row: dict, mol: int) -> str:
+    """A row as DOCK writes it in OUTDOCK (search.f90's `outdockline` and `outdockerr` formats),
+    as molecule number `mol`. Values a row lacks are written as 0 (e.g. pyDOCK's gist)."""
+    if row["status"] == "skipped":
+        return f" {SKIPPED_PREFIX} {row['name']}"
+    value = {field: row.get(field) or 0 for field, _, _ in LINE_FIELDS}
+    i = lambda field, width: _fortran(f"{int(value[field]):{width}d}", width)
+    f = lambda field, width=7: _fortran(f"{value[field]:{width}.2f}", width)
+    name = f"{str(row['name'])[:16]:<16}"
+    if row["status"] != "ok":
+        status = {alias: text for text, alias in STATUS_ALIASES.items()}.get(row["status"], row["status"])
+        return f"{_fortran(f'{mol:6d}', 6)} {name}{i('matched', 8)} {i('numscored', 10)} {f('seconds')} {status}"
+    flexiblecode = f"{str(row.get('flexiblecode') or 1)[:16]:<16}"
+    return (f"{_fortran(f'{mol:6d}', 6)} {name} {flexiblecode} {i('matched', 8)} {i('numscored', 10)} "
+            f"{f('seconds')} {i('hac', 3)} {i('setnum', 9)} {i('matchnum', 9)} {i('rank', 6)}   {f('charge')}  "
+            f"{f('electrostatic')} {f('gist')} {f('van_der_waals')}{f('polar_desolv')} {f('apolar_desolv')} "
+            f"{f('total_strain')} {f('max_strain')} {f('receptor_desolv')} {f('receptor_hydrophobic')}{f('total', 10)}")
+
+
+def end_lines(seconds: float) -> str:
+    """The last lines of OUTDOCK, after `seconds` of docking."""
+    return f" end of file encountered\n{END_MARKER}{seconds:14.4f}  (hour):{seconds / 3600:11.4f}\n"
+
+
+def _fortran(text, width):
+    """A Fortran field: a number too wide for it is printed as asterisks."""
+    return text if len(text) <= width else "*" * width
 
 
 def to_number(text: str) -> float | int | None:
