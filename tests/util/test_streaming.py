@@ -67,3 +67,36 @@ def test_bundles_and_pieces(tmp_path):
 
     pieces = streaming.split_db2(files[0], tmp_path / "pieces", 2)
     assert [gzip.open(p, "rt").read() for p in pieces] == ["M a\nA 1\nE\nM b\nA 1\nE\n", "M c\nA 1\nE\n"]
+
+
+def test_is_archive(tmp_path):
+    # URLs are judged by name: nothing is opened (a ZINC20 .db2.gz URL used to raise FileNotFoundError)
+    assert not streaming.is_archive("https://files.docking.org/3D/DC/ADRO/DCADRO.xpb.db2.gz")
+    assert not streaming.is_archive("s3://zinc3d/tranches/DC/ADRO/DCADRO.xpb.db2.gz")
+    assert streaming.is_archive("s3://zinc3d/zinc-22d/H10/H10M000/a/H10M000-K-daaaaa.db2.tgz")
+    # a local .db2.gz is looked into: some are really .db2.tgz
+    plain, disguised = tmp_path / "plain.db2.gz", tmp_path / "disguised.db2.gz"
+    plain.write_bytes(gzip.compress(DB2.encode()))
+    with tarfile.open(disguised, "w:gz") as tar:
+        info = tarfile.TarInfo("one.db2")
+        info.size = len(DB2)
+        tar.addfile(info, io.BytesIO(DB2.encode()))
+    assert not streaming.is_archive(plain) and streaming.is_archive(disguised)
+
+
+def test_download_retries_truncated(tmp_path, monkeypatch):
+    # a server closing the connection early ends the read without an error: the size must be checked
+    data = gzip.compress(DB2.encode())
+    sent = []
+
+    class Response(io.BytesIO):
+        headers = {"Content-Length": str(len(data))}
+
+    def urlopen(request, timeout):
+        sent.append(request.full_url)
+        return Response(data[:10] if len(sent) == 1 else data)  # (cut short the first time)
+
+    monkeypatch.setattr(streaming.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(streaming.time, "sleep", lambda _: None)
+    path = streaming.download("https://example.org/a.db2.gz", tmp_path / "a.db2.gz")
+    assert len(sent) == 2 and path.read_bytes() == data and not (tmp_path / "a.db2.gz.part").exists()
