@@ -4,7 +4,8 @@ each source is done, so a stopped screen can be rerun to finish it.
 Sources are downloaded (and bundles extracted) a few at a time by threads, while a pool of
 processes docks them, with pyDOCK (grids loaded once per process) or the Fortran DOCK
 (wrapper.dock). Both give DOCK's output, OUTDOCK rows and mol2 text: when all of a source's
-molecules are docked, they are appended to scores.csv.gz and poses.mol2.gz and its files deleted.
+molecules are docked, they are appended to scores.csv.gz and poses.mol2.gz (scores only with
+poses=False) and its files deleted.
 """
 from __future__ import annotations
 
@@ -44,14 +45,15 @@ class Job:
 
 
 def run(dockfiles, ligands, out_dir="docking_results", *, engine="numba", indock=None, dock_exec=None,
-        source="aws", outdock=False, n_jobs=None, batch_size=16, piece_size=50, buffer=8,
+        source="aws", outdock=False, poses=True, n_jobs=None, batch_size=16, piece_size=50, buffer=8,
         download_threads=4, retries=8) -> Path:
     """Dock every molecule of `ligands` into `dockfiles`; returns `out_dir`.
 
     `ligands`: sources as read by pydock.util.streaming.read_sources (files, directories,
     bundles, URLs, lists of them). `engine`: "numba" or "fortran" (`dock_exec`: which DOCK).
     `source`: fetch ZINC files from "aws" or "https" (files.docking.org). `outdock`: also write
-    the results as DOCK's OUTDOCK (out_dir/OUTDOCK), for the tools that read it. `n_jobs`: docking
+    the results as DOCK's OUTDOCK (out_dir/OUTDOCK), for the tools that read it. `poses`: False
+    saves no poses (no poses.mol2.gz; every molecule's scores are kept). `n_jobs`: docking
     processes (default: all CPUs). `batch_size`: db2 files per docking task; `piece_size`:
     molecules per piece of a large single db2 file; `buffer`: sources on disk at once.
     Rerunning with the same `out_dir` skips the sources already saved.
@@ -66,7 +68,7 @@ def run(dockfiles, ligands, out_dir="docking_results", *, engine="numba", indock
     find_dockfiles(dockfiles)  # (fail here, not in every worker)
     if engine == "fortran":
         dock_exec = str(wrapper.find_dock_exec(dock_exec))
-    spec = (engine, str(dockfiles), str(indock), dock_exec)
+    spec = (engine, str(dockfiles), str(indock), dock_exec, poses)
     n_jobs = n_jobs or _available_cpus()
 
     items = [ligands] if isinstance(ligands, (str, Path)) else list(ligands)
@@ -75,7 +77,7 @@ def run(dockfiles, ligands, out_dir="docking_results", *, engine="numba", indock
     out_dir = Path(out_dir)
 
     start = time.time()
-    with ResultWriter(out_dir, run_info, outdock=outdock) as writer:
+    with ResultWriter(out_dir, run_info, outdock=outdock, poses=poses) as writer:
         todo = [s for s in sources if s not in writer.done]
         logger.info(f"{len(sources):,} sources, {len(sources) - len(todo):,} already done: docking "
                     f"{len(todo):,} with {engine}, {n_jobs} at a time -> {out_dir}")
@@ -202,21 +204,23 @@ _DOCK = None  # (in each worker: db2 files -> (rows, mol2))
 def _init_worker(spec):
     global _DOCK
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # (the main process handles Ctrl-C)
-    engine, dockfiles, indock, dock_exec = spec
+    engine, dockfiles, indock, dock_exec, poses = spec
     if engine == "fortran":
-        _DOCK = partial(wrapper.dock, dockfiles, indock=indock, dock_exec=dock_exec)
+        dock = partial(wrapper.dock, dockfiles, indock=indock, dock_exec=dock_exec)
+        _DOCK = dock if poses else (lambda paths: (dock(paths)[0], ""))  # (DOCK writes its mol2 anyway)
     else:
         from .pyDOCK import load_dockfiles, read_indock
         _DOCK = partial(_dock_with_pydock, load_dockfiles(dockfiles, verbose=False),
-                        read_indock(indock, verbose=False))
+                        read_indock(indock, verbose=False), poses=poses)
 
 
 def _dock_task(paths):
     return _DOCK(paths)
 
 
-def _dock_with_pydock(dockfiles, params, db2_files):
-    """Dock db2 files with pyDOCK, giving what wrapper.dock gives for DOCK: (rows, mol2)."""
+def _dock_with_pydock(dockfiles, params, db2_files, poses=True):
+    """Dock db2 files with pyDOCK, giving what wrapper.dock gives for DOCK: (rows, mol2), with
+    no mol2 if not `poses`."""
     from .pyDOCK import dock_ligand, format_poses_mol2, read_db2
 
     rows, mol2, number = [], [], 0
@@ -234,9 +238,10 @@ def _dock_with_pydock(dockfiles, params, db2_files):
                 rows.append({"name": lig.name, "source": str(path), "status": f"error: {type(e).__name__}: {e}"})
                 continue
             rows += result.outdock_rows(path, lig)
-            written = replace(result, poses=result.poses[: params.number_write])  # (as DOCK writes)
-            mol2.append(format_poses_mol2(written, lig, number=number, ligand_source_file=str(path),
-                                          score_max=params.mol2_score_max))
+            if poses:
+                written = replace(result, poses=result.poses[: params.number_write])  # (as DOCK writes)
+                mol2.append(format_poses_mol2(written, lig, number=number, ligand_source_file=str(path),
+                                              score_max=params.mol2_score_max))
     return rows, "".join(mol2)
 
 

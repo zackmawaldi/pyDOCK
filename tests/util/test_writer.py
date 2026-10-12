@@ -65,3 +65,20 @@ def test_outdock(tmp_path):
     assert [(row["mol"], row["name"], row["status"]) for row in outdock.read_outdock(text)] == \
         [(1, "a", "ok"), (2, "b", "no_match"), (3, "c", "ok")]
     assert outdock.is_complete(text) and text.splitlines()[0] == outdock.HEADER
+
+
+def test_scores_only(tmp_path):
+    with ResultWriter(tmp_path, "run", outdock=True, poses=False) as writer:
+        writer.write(rows("a", -1.0), mol2("a"))
+        writer.commit(["source-1"])
+    with open(tmp_path / "scores.csv.gz", "ab") as f:  # (a crash while appending)
+        f.write(gzip.compress(b"half,a,row")[:10])
+    writer = ResultWriter(tmp_path, "run", outdock=True, poses=False)
+    writer.write(rows("b", -2.0), mol2("b"))
+    writer.commit(["source-2"])
+    writer.finish(1.0)
+    assert writer.done == {"source-1", "source-2"} and [r["name"] for r in saved(tmp_path)] == ["a", "b"]
+    assert not (tmp_path / "poses.mol2.gz").exists()
+    assert [row["name"] for row in outdock.read_outdock((tmp_path / "OUTDOCK").read_text())] == ["a", "b"]
+    with pytest.raises(ValueError):  # (a run with poses cannot resume it)
+        ResultWriter(tmp_path, "run", outdock=True)

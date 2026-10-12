@@ -154,7 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
                     ".db2.tgz bundles, s3:// or https:// URLs, or files listing any of these (e.g. from `pydock "
                     "zinc query`, or cartblanche's, ZINC20's and ZINC15's download files). URLs are downloaded, "
                     "docked and deleted a few at a time. Results: DIR/scores.csv.gz (a row per pose) and "
-                    "DIR/poses.mol2.gz; rerun the same command to resume.")
+                    "DIR/poses.mol2.gz (not with --no-poses); rerun the same command to resume.")
     dock.add_argument("dockfiles", help="directory of dock files, with an INDOCK")
     dock.add_argument("ligands", nargs="+")
     dock.add_argument("-o", "--out", default="docking_results", metavar="DIR")
@@ -164,6 +164,7 @@ def build_parser() -> argparse.ArgumentParser:
     dock.add_argument("--dock-exec", help="DOCK executable, e.g. a dock64 (implies --engine fortran)")
     dock.add_argument("--source", default="aws", choices=("aws", "https"), help="get ZINC files from AWS (default) or files.docking.org")
     dock.add_argument("--outdock", action="store_true", help="also write DIR/OUTDOCK, in DOCK's own format")
+    dock.add_argument("--no-poses", action="store_true", help="save scores only (no poses.mol2.gz)")
     dock.add_argument("-j", "--n-jobs", type=int, help="docking processes (default: all CPUs)")
     dock.add_argument("--batch-size", type=int, default=16, help="db2 files per docking task")
     dock.add_argument("--piece-size", type=int, default=50, help="molecules per piece of a large db2 file")
@@ -214,8 +215,8 @@ def _dock(a):
     from pydock.dock import run
     out = run(a.dockfiles, a.ligands, a.out, engine=a.engine, indock=a.indock, dock_exec=a.dock_exec,
               source=a.source, outdock=a.outdock, n_jobs=a.n_jobs, batch_size=a.batch_size, piece_size=a.piece_size,
-              buffer=a.buffer, download_threads=a.download_threads, retries=a.retries)
-    print(f"Results in {out}/scores.csv.gz and {out}/poses.mol2.gz")
+              buffer=a.buffer, download_threads=a.download_threads, retries=a.retries, poses=not a.no_poses)
+    print(f"Results in {out}/scores.csv.gz" + ("" if a.no_poses else f" and {out}/poses.mol2.gz"))
 
 
 def _print(value):

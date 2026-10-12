@@ -41,14 +41,17 @@ class ResultWriter:
     OUTDOCK, resumably.
 
     `run_info` describes the run (e.g. the engine and dock files); resuming a directory written
-    with different `run_info` is refused, so results of two setups are never mixed.
+    with different `run_info` is refused, so results of two setups are never mixed. With
+    `poses=False`, mol2 text is dropped and no poses.mol2.gz is made (scores only).
     """
 
-    def __init__(self, out_dir, run_info: str = "", *, outdock: bool = False):
+    def __init__(self, out_dir, run_info: str = "", *, outdock: bool = False, poses: bool = True):
         self.out_dir = Path(out_dir)
         self.out_dir.mkdir(parents=True, exist_ok=True)
-        names = [SCORES_FILE_NAME, POSES_FILE_NAME] + ([OUTDOCK_FILE_NAME] if outdock else [])
+        names = [SCORES_FILE_NAME] + ([POSES_FILE_NAME] if poses else []) + ([OUTDOCK_FILE_NAME] if outdock else [])
         self.paths = [self.out_dir / name for name in names]
+        self._poses = names.index(POSES_FILE_NAME) if poses else None  # (indices in paths and _texts)
+        self._outdock = names.index(OUTDOCK_FILE_NAME) if outdock else None
         self.progress_path = self.out_dir / PROGRESS_FILE_NAME
         self.failed_path = self.out_dir / FAILED_FILE_NAME
         self.done: set = set()
@@ -56,7 +59,7 @@ class ResultWriter:
         self._texts = [[] for _ in self.paths]  # (to append to each file at the next commit)
         self._source = None  # (OUTDOCK's current db2 file)
 
-        header = f"# {run_info} outdock={outdock}".replace("\n", " ")
+        header = f"# {run_info} outdock={outdock}{'' if poses else ' poses=False'}".replace("\n", " ")
         if self.progress_path.is_file():
             self._resume(header)
         else:
@@ -64,7 +67,7 @@ class ResultWriter:
                 path.unlink(missing_ok=True)
             self._texts[0].append(_csv([COLUMNS]))
             if outdock:
-                self._texts[2].append(HEADER + "\n")
+                self._texts[self._outdock].append(HEADER + "\n")
             self.progress_path.write_text(f"{header}\n")
             self.commit()
 
@@ -87,9 +90,10 @@ class ResultWriter:
         """Buffer OUTDOCK rows (dicts, see pydock.dock.outdock) and their poses' mol2 text,
         saved by the next commit."""
         self._texts[0].append(_csv([[_format(row.get(column)) for column in COLUMNS] for row in rows]))
-        self._texts[1].append(mol2)
-        if len(self.paths) > 2:
-            self._texts[2] += [line + "\n" for row in rows for line in self._outdock_lines(row)]
+        if self._poses is not None:
+            self._texts[self._poses].append(mol2)
+        if self._outdock is not None:
+            self._texts[self._outdock] += [line + "\n" for row in rows for line in self._outdock_lines(row)]
 
     def _outdock_lines(self, row):
         if row.get("source") != self._source:  # (as DOCK notes it opens each db2 file)
@@ -115,11 +119,11 @@ class ResultWriter:
 
     def finish(self, seconds: float = 0.0) -> None:
         """End OUTDOCK as DOCK does when a run is complete (a rerun takes the end back off)."""
-        if len(self.paths) > 2:
+        if self._outdock is not None:
             if self._source is not None:
-                self._texts[2].append(f" close the file: {self._source}\n")
-            _append(self.paths[2], "".join(self._texts[2]) + end_lines(seconds))
-            self._texts[2].clear()
+                self._texts[self._outdock].append(f" close the file: {self._source}\n")
+            _append(self.paths[self._outdock], "".join(self._texts[self._outdock]) + end_lines(seconds))
+            self._texts[self._outdock].clear()
 
     def fail(self, ids: Iterable[str], error: str) -> None:
         """Record that `ids` failed (they are not done: a rerun tries them again)."""
