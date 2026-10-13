@@ -68,3 +68,13 @@ def test_screen_and_resume(dockfiles, tmp_path, engine):
     assert gzip.open(out / "poses.mol2.gz", "rt").read().count("@<TRIPOS>MOLECULE") == len(rows)
     pydock.dock.run(dockfiles, [DATA / "ligands"], tmp_path / "screen", engine=engine, n_jobs=2)  # (all done)
     assert len(gzip.open(out / "scores.csv.gz", "rt").read().splitlines()) == len(rows) + 1
+
+
+@pytest.mark.parametrize("engine", ["numba", "fortran"])
+def test_screen_without_poses(dockfiles, tmp_path, engine):
+    out = pydock.dock.run(dockfiles, [DATA / "ligands"], tmp_path / "screen", engine=engine, n_jobs=2, batch_size=3,
+                          poses=False)
+    check(list(csv.DictReader(io.StringIO(gzip.open(out / "scores.csv.gz", "rt").read()))))  # (every molecule's row)
+    assert not (out / "poses.mol2.gz").exists()
+    with pytest.raises(ValueError):  # (a run with poses would leave poses.mol2.gz incomplete)
+        pydock.dock.run(dockfiles, [DATA / "ligands"], tmp_path / "screen", engine=engine, n_jobs=2)

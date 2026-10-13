@@ -152,6 +152,10 @@ def download(url: str, dest: Path, retries: int = 8, timeout: float = 120) -> Pa
         request = urllib.request.Request(to_https(url), headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(request, timeout=timeout) as response, open(part, "wb") as f:
             shutil.copyfileobj(response, f, 4 << 20)
+            expected = response.headers.get("Content-Length")
+        # (a connection closed early ends the copy without an error: check the size, and retry)
+        if expected is not None and part.stat().st_size != int(expected):
+            raise urllib.error.ContentTooShortError(f"got {part.stat().st_size:,} of {int(expected):,} bytes", None)
         os.replace(part, dest)
         return dest
 
@@ -182,9 +186,10 @@ def fetch(source: str, dest_dir: Path, retries: int = 8) -> list:
 
 
 def is_archive(path: Path) -> bool:
-    """Whether a file is a tar archive (some .db2.gz files are really .db2.tgz)."""
+    """Whether a file is a tar archive (some .db2.gz files are really .db2.tgz). A URL, or any
+    file not on the disk, is judged by its name alone."""
     return str(path).lower().endswith(ARCHIVE_EXTENSIONS) or (
-        str(path).lower().endswith(".gz") and tarfile.is_tarfile(path))
+        str(path).lower().endswith(".gz") and os.path.isfile(path) and tarfile.is_tarfile(path))
 
 
 def extract_db2(archive: Path, dest: Path) -> list:

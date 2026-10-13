@@ -88,7 +88,7 @@ URI, AWS) work the same way.
 ## Docking
 
 ```
-pydock dock DOCKFILES LIGANDS... [-o DIR] [--engine numba|fortran] [--dock-exec PATH] [-j N]
+pydock dock DOCKFILES LIGANDS... [-o DIR] [--engine numba|fortran] [--dock-exec PATH] [-j N] [--no-poses]
 ```
 
 - **LIGANDS**: db2 / db2.gz files, directories of them, .db2.tgz bundles, s3:// or https://
@@ -98,8 +98,9 @@ pydock dock DOCKFILES LIGANDS... [-o DIR] [--engine numba|fortran] [--dock-exec 
   DOCKFILES by DOCK's names, read the same INDOCK, and give the same results, to rounding.
 - **Output**: `DIR/scores.csv.gz`, a row per saved pose (name, source, status, rank, total and
   its terms, ...), and `DIR/poses.mol2.gz`, in DOCK's mol2 format; with `--outdock`, also
-  `DIR/OUTDOCK`, in DOCK's own format, for the tools that read it. Results are saved as each
-  source is done. A stopped screen is resumed by rerunning the same command.
+  `DIR/OUTDOCK`, in DOCK's own format, for the tools that read it. `--no-poses` saves no
+  `poses.mol2.gz`, for large screens: every molecule's scores are still kept. Results are saved
+  as each source is done. A stopped screen is resumed by rerunning the same command.
 
 In Python, pyDOCK's own functions dock one ligand at a time:
 
