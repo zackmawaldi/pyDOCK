@@ -2,6 +2,7 @@
 
     pydock blastermaster new|run    pydock.blastermaster.new / run
     pydock dockopt new|run          pydock.dockopt.new / run
+    pydock ligand build             pydock.ligand.build
     pydock zinc query|download      pydock.zinc.query, pydock.util.streaming.download_many
     pydock dock                     pydock.dock.run
 """
@@ -13,6 +14,7 @@ import sys
 EXAMPLES = """\
 examples:
   pydock blastermaster run bm --rec rec.pdb --lig xtal-lig.pdb     # dock files in bm/dockfiles
+  pydock ligand build 'CC(=O)Nc1ccc(O)cc1' -o apap.db2             # protomers at pH 7.4, conformers
   pydock zinc query --hac 17 25 --logp -1 3.5 --charge 0 --in-stock -o bundles.txt
   pydock dock bm/dockfiles bundles.txt -o output/                   # download, dock, delete
   pydock dock bm/dockfiles ligands/ --engine fortran                # local db2 files, Fortran DOCK
@@ -116,6 +118,29 @@ def build_parser() -> argparse.ArgumentParser:
         retrodock_job_timeout_minutes=a.task_timeout, max_task_array_size=a.max_task_array_size,
         extra_submission_cmd_params_str=a.submit_args)))
 
+    # --- ligand ---
+    lig = commands.add_parser("ligand", help="build ligands' db2 files from SMILES",
+                              description="Build ligands' db2 files from SMILES with MolSanitizer. "
+                                          "Needs: pip install \"ucsf-dock[ligand]\".")
+    lig_commands = lig.add_subparsers(dest="action", required=True, metavar="ACTION")
+    b = lig_commands.add_parser("build", help="build SMILES into a db2 (or sdf, mol2) file",
+                                description="Build SMILES into one db2 file: every protomer and tautomer at "
+                                            "pH 7.4 and stereoisomer of unspecified stereocenters, with its "
+                                            "conformers and AMSOL charges and desolvation. The settings follow "
+                                            "the lab's building pipeline (pydock/prep/ligand/"
+                                            "default_ligand_config.yaml); --config changes some.")
+    b.add_argument("smiles", nargs="+", metavar="SMILES", help="SMILES, or a .smi file (a SMILES and a name per line)")
+    b.add_argument("-o", "--output", default="ligand.db2",
+                   help="output file: .db2 (default: ligand.db2), .sdf or .mol2, optionally .gz")
+    b.add_argument("--name", help="name of the molecules (default: the output's name)")
+    b.add_argument("--pH", type=float, help="protonation pH (default: 7.4)")
+    b.add_argument("--as-is", action="store_true", help="build the SMILES as given: no neutralizing, tautomers or protonation")
+    b.add_argument("--config", metavar="YAML", help="MolSanitizer settings to change (its option names)")
+    b.add_argument("-j", "--n-jobs", type=int, help="processes (default: 1)")
+    b.set_defaults(func=lambda a: _print(_ligand().build(
+        a.smiles[0] if len(a.smiles) == 1 else a.smiles, a.output, name=a.name, pH=a.pH, as_is=a.as_is,
+        config=a.config, n_jobs=a.n_jobs)))
+
     # --- zinc ---
     from pydock.util.zinc import ZINC22_HELP
     zinc = commands.add_parser("zinc", help="find and download ZINC22 ligands",
@@ -191,6 +216,11 @@ def _blastermaster():
 def _dockopt():
     from pydock.prep.protein import dockopt
     return dockopt
+
+
+def _ligand():
+    from pydock.prep import ligand
+    return ligand
 
 
 def _zinc_query(a):

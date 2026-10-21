@@ -4,6 +4,7 @@ platform). A classic dock64 is also tested when PYDOCK_TEST_DOCK64 names one (no
 """
 import csv
 import gzip
+import importlib.util
 import io
 import os
 from pathlib import Path
@@ -34,8 +35,8 @@ def totals(rows):
     return sorted((Path(row["source"]).name, int(row["rank"]), float(row["total"])) for row in rows)
 
 
-def check(rows):
-    got, expected = totals(rows), reference()
+def check(rows, expected=None):
+    got, expected = totals(rows), expected or reference()
     assert [pose[:2] for pose in got] == [pose[:2] for pose in expected]
     assert max(abs(a[2] - b[2]) for a, b in zip(got, expected)) <= TOLERANCE
 
@@ -53,6 +54,17 @@ def test_fortran(dockfiles, tmp_path, monkeypatch):
     assert all(row["status"] == "ok" for row in rows) and mol2.count("@<TRIPOS>MOLECULE") == len(rows)
     assert (tmp_path / "OUTDOCK").is_file()  # (DOCK's files, kept in work_dir)
     check(rows)
+
+
+@pytest.mark.skipif(importlib.util.find_spec("msani") is None, reason="needs MolSanitizer (the ligand extra)")
+def test_built_ligand(dockfiles, tmp_path):
+    """A ligand MolSanitizer built (pydock.ligand) docks, the same with both engines."""
+    db2 = pydock.ligand.build("CC(=O)Nc1ccc(O)cc1", tmp_path / "apap.db2")
+    grids, params = load_dockfiles(dockfiles, verbose=False), read_indock(dockfiles / "INDOCK", verbose=False)
+    results = [dock_ligand(lig, grids, params) for lig in read_db2(db2)]
+    assert results and all(result.status == "ok" for result in results)
+    rows, _ = wrapper.dock(dockfiles, [db2], work_dir=tmp_path / "fortran")
+    check(rows, totals(row for result in results for row in result.outdock_rows(source=db2)))
 
 
 @pytest.mark.skipif(not os.environ.get("PYDOCK_TEST_DOCK64"), reason="PYDOCK_TEST_DOCK64 not set")

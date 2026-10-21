@@ -1,12 +1,13 @@
 # ucsf-dock
 
 UCSF DOCK 3.8 from Python and the command line: prepare a receptor (blastermaster, DockOpt),
-find ligands in ZINC22, and dock them with pyDOCK (DOCK 3.8 in Python/numba) or the Fortran
+find ligands in ZINC22 or build them from SMILES (MolSanitizer), and dock them with pyDOCK (DOCK 3.8 in Python/numba) or the Fortran
 DOCK. One command, `pydock`, and the same functions from Python.
 
 ```
 pip install ucsf-dock                # docking, blastermaster, ZINC
 pip install "ucsf-dock[dockopt]"     # + DockOpt
+pip install "ucsf-dock[ligand]"      # + ligand building (MolSanitizer)
 ```
 
 Wheels are prebuilt for Linux (x86_64, aarch64; glibc 2.28+), macOS (arm64, x86_64) and Windows
@@ -85,6 +86,26 @@ Files come from AWS (`s3://zinc3d`, no account needed) or, with `--source https`
 files.docking.org. Lists downloaded from cartblanche, ZINC20 or ZINC15 (curl, wget, PowerShell,
 URI, AWS) work the same way.
 
+## Ligand building
+
+`pydock ligand build` builds SMILES into a db2 file with
+[MolSanitizer](https://github.com/Carlssonlab/MolSanitizer) (the `ligand` extra): the protomers
+and tautomers at pH 7.4 and the stereoisomers of unspecified stereocenters, each a molecule of
+its own in the file, with its conformers and AMSOL charges and desolvation.
+
+```
+pydock ligand build 'CC(=O)Nc1ccc(O)cc1' -o apap.db2         # -o x.db2.gz, x.sdf, x.mol2 also
+pydock ligand build ligands.smi -o ligands.db2.gz -j 4        # a SMILES and a name per line
+pydock ligand build 'OC(=O)c1ccccc1' --as-is                  # as given: no protonation, tautomers
+```
+
+or in Python, `pydock.ligand.build("CC(=O)Nc1ccc(O)cc1", "apap.db2")`. The settings, in
+MolSanitizer's option names, follow the lab's building pipeline (CORINA, OMEGA, cxcalc: 600
+conformers, a 12 kcal/mol window, pH 7.4): `pydock/prep/ligand/default_ligand_config.yaml`.
+`--config my.yaml` (or `config={...}`) changes some of them, and takes any other MolSanitizer
+option. Building takes seconds per molecule: for many, ZINC22 or the lab's pipeline. Please cite
+MolSanitizer: Lam, T.-P.; Pach, S.; et al. *ChemRxiv* **2026**, DOI 10.26434/chemrxiv.15010189/v1.
+
 ## Docking
 
 ```
@@ -138,7 +159,8 @@ with ResultWriter("out") as writer:
 ## Examples
 
 `examples/` has commented examples, from the command line (`cli.sh`) and Python (`script.py`),
-for blastermaster, DockOpt and docking (with ZINC22), using the test receptor in `tests/`.
+for blastermaster, DockOpt, ligand building and docking (with ZINC22), using the test receptor
+in `tests/`.
 
 ## Layout
 
@@ -147,7 +169,7 @@ pydock/
   dock/           docking: pyDOCK/ (DOCK 3.8 in numba), wrapper.py (runs the Fortran DOCK),
                   outdock.py (DOCK's output, shared), screen.py (screens)
   prep/protein/   blastermaster/, dockopt/, clean.py
-  prep/ligand/    (ligand building: not yet)
+  prep/ligand/    ligand building (MolSanitizer) and its settings
   util/           zinc.py, streaming.py, writer.py, programs.py
   cli.py          the pydock command
 native/           sources of DOCK and blastermaster's programs, compiled into pydock/bin/
@@ -156,7 +178,7 @@ native/           sources of DOCK and blastermaster's programs, compiled into py
 ## Development
 
 ```
-pip install -e ".[dockopt,test]"     # needs gcc, g++, gfortran, zlib and CMake 3.24+
+pip install -e ".[dockopt,ligand,test]"   # needs gcc, g++, gfortran, zlib and CMake 3.24+
 pytest tests                         # (-m "not network" to skip the tests that go online)
 ```
 
@@ -167,4 +189,5 @@ on a GitHub release.
 
 BSD-3-Clause (LICENSE). The third-party programs built into the package (reduce, dms,
 CORE-MATH, QNIFFT) come with their own terms: LICENSE-THIRD-PARTY. NOTICE lists where each part
-of the package comes from.
+of the package comes from. MolSanitizer (Apache-2.0), for ligand building, is not part of the
+package: the `ligand` extra installs it.

@@ -1,0 +1,28 @@
+# MolSanitizer settings of `pydock ligand build`, in MolSanitizer's own option names (`msani -h`;
+# any of its options can be added here). The values follow the lab's commercial building pipeline
+# (cxcalc, CORINA, OMEGA); its setting is in each comment, with MolSanitizer's default when it differs.
+# To change some: pydock ligand build ... --config my.yaml (with only those), or build(..., config={...}).
+
+# --- protonation and tautomers (pipeline: cxcalc's major tautomers and microspecies at pH 7.4) ---
+removesalts: true        # keep the largest fragment
+neutralize: true         # before protonating, so the input's charges don't matter (as with cxcalc)
+tautomers: true
+protonation: true
+pH: 7.4                  # (MolSanitizer: 7)
+pH_range: 0
+metal: strict
+
+# --- stereoisomers of unspecified stereocenters (pipeline: expand-new-stereocenters) ---
+stereoisomers: true
+max_isomers: 4           # LIMIT = 4 (MolSanitizer: 8)
+
+# --- 3D embedding (pipeline: CORINA, CORINA_MAX_CONFS=1) ---
+method: rdkit            # or corina, with corinaPath
+nringconfs: 1
+
+# --- conformers (pipeline: OMEGA) ---
+numconfs: 600            # OMEGA_MAX_CONFS (MolSanitizer: 2000)
+energywindow: 12         # OMEGA_ENERGY_WINDOW, kcal/mol (MolSanitizer: 25)
+rmsd: 0.5                # OMEGA_RMSD
+allowNonring: false      # 30 conformers at most for molecules without rings, as OMEGA's step did
+forcefield: MMFF94s      # OMEGA_FF=MMFF94Smod (MolSanitizer has no MMFF94Smod)

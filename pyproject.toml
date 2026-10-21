@@ -38,6 +38,7 @@ dockopt = [
     "plotly>=5",
     "xmltodict>=0.13",
 ]
+ligand = ["molsanitizer>=0.7.4"]
 test = ["pytest>=7"]
 
 [project.scripts]
@@ -66,7 +67,7 @@ test-command = "pytest -m \"not network\" -o log_cli=true --log-cli-level=INFO -
 [tool.cibuildwheel.linux]
 manylinux-x86_64-image = "manylinux_2_28"
 manylinux-aarch64-image = "manylinux_2_28"
-test-extras = ["dockopt"]  # (dockopt's tests run on Linux; skipped elsewhere)
+test-extras = ["dockopt", "ligand"]  # (their tests run on Linux; skipped elsewhere)
 
 [tool.pytest.ini_options]
 markers = ["network: needs internet access (ZINC22 on AWS, cartblanche)"]
