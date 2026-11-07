@@ -6,6 +6,13 @@ kernels depart from the Fortran — what changed, why, what it is worth, and
 exactly what fidelity it costs. It is the doc to read before touching
 `_kernels.py`, and the doc to update when you add a deviation of your own.
 
+SymDOCK's deviations have their own ledger, in
+[`17`](17-symdock.md#deviations) — the f32/f64 gap in the ligand-ligand term,
+the per-row split that lets its N^2 loop vectorize, and `symmetry_fail`
+over-reporting. Nothing there touches the plain DOCK 3.8 path: without an
+affine operator every symmetry argument is ignored and the arithmetic is
+unchanged.
+
 [`11`](11-numba-acceleration.md) and [`12`](12-speed-benchmark.md) cover the
 first acceleration round (the `@njit` port, `sphmatches` right-sizing, the O(1)
 dedup). This doc covers **everything on top of that**, and corrects several of

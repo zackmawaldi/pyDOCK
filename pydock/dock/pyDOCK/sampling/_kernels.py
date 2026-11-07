@@ -239,6 +239,99 @@ def _stage_b_conf(conf_start, conf_end, coord_xyz, coml, comr, rot,
     return elec, polar_desolv, apolar_desolv
 
 
+# --------------------------------------------------------------------------- #
+# SymDOCK: the ligand against its own symmetry mate (check_set_sym.f)
+# --------------------------------------------------------------------------- #
+@njit(cache=True, fastmath=_FM)
+def _sym_vdw_set(set_conf_row, n_set_confs, conf_coord, coord_xyz, coml, comr, rot,
+                 pos_sqrt_a, pos_sqrt_b,
+                 sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, sym_scratch):
+    """SymDOCK's ligand-ligand term for one (match, set). Returns (fails, sym_vdw).
+
+    ``sym_vdw`` is the UNSCALED sum; the caller applies scale_lig_lig_vdw
+    (score_sets.f:401). ``fails`` is check_set_sym.f's two rejections: any atom
+    pair closer than sqrt(``sym_dist_sq``), or a sum above ``max_lig_lig_vdw``.
+    On the distance rejection the partial sum is discarded and 0.0 returned, as
+    the Fortran's caller does with it.
+
+    The sum is over *every ordered pair* (i in the pose, j in its symmetry image),
+    i == j included -- an atom interacting with its own image is a real term. It
+    is NOT halvable by i<->j symmetry: the operator is not an involution (real
+    ones have det ~ 1.002), so f(i, R.x_j + t) != f(j, R.x_i + t).
+
+    ``sym_scratch`` is caller-owned (6, >=Ncoord) f64 scratch; nothing is
+    allocated here.
+    """
+    px = sym_scratch[0]; py = sym_scratch[1]; pz = sym_scratch[2]
+    sa = sym_scratch[3]; sb = sym_scratch[4]; d2 = sym_scratch[5]
+
+    lc0 = coml[0]; lc1 = coml[1]; lc2 = coml[2]
+    rc0 = comr[0]; rc1 = comr[1]; rc2 = comr[2]
+    r00 = rot[0, 0]; r01 = rot[0, 1]; r02 = rot[0, 2]
+    r10 = rot[1, 0]; r11 = rot[1, 1]; r12 = rot[1, 2]
+    r20 = rot[2, 0]; r21 = rot[2, 1]; r22 = rot[2, 2]
+    # applied raw: a real operator is not orthonormal (see grids/symmetry.py)
+    s00 = sym_rot[0, 0]; s01 = sym_rot[0, 1]; s02 = sym_rot[0, 2]
+    s10 = sym_rot[1, 0]; s11 = sym_rot[1, 1]; s12 = sym_rot[1, 2]
+    s20 = sym_rot[2, 0]; s21 = sym_rot[2, 1]; s22 = sym_rot[2, 2]
+    t0 = sym_trans[0]; t1 = sym_trans[1]; t2 = sym_trans[2]
+
+    # Gather: transform the set's atoms into the receptor frame (transfm_conf.f, as
+    # score_sets.f:300-304 does before the check) and flatten sqrt_a/sqrt_b alongside
+    # them, so the N^2 loops below walk unit-stride instead of a conf/coord index
+    # chain. Walk order is Fortran's set_conf -> conf_coord, so the sum below adds
+    # its terms in the same order check_set_sym.f does.
+    n = 0
+    for k in range(n_set_confs):
+        c = set_conf_row[k]
+        for a in range(conf_coord[c, 0], conf_coord[c, 1]):
+            dx = coord_xyz[a, 0] - lc0
+            dy = coord_xyz[a, 1] - lc1
+            dz = coord_xyz[a, 2] - lc2
+            px[n] = rc0 + r00 * dx + r01 * dy + r02 * dz
+            py[n] = rc1 + r10 * dx + r11 * dy + r12 * dz
+            pz[n] = rc2 + r20 * dx + r21 * dy + r22 * dz
+            sa[n] = pos_sqrt_a[a]          # = sra(atom_vdwtype(atom)) -- sqrt(A), geometric rule
+            sb[n] = pos_sqrt_b[a]          # = srb(atom_vdwtype(atom)) -- sqrt(B)
+            n += 1
+
+    # j = image copy (outer), i = original copy (inner), as check_set_sym.f loops.
+    # Each row is split into a branch-free distance pass and a branch-free energy
+    # pass: a single fused loop carrying the clash `return` in its body does not
+    # vectorize at all, and the verdict is the same either way (we just finish
+    # scanning row j before returning, and the partial sum is discarded regardless).
+    sym_vdw = 0.0
+    for j in range(n):
+        qx = s00 * px[j] + s01 * py[j] + s02 * pz[j] + t0
+        qy = s10 * px[j] + s11 * py[j] + s12 * pz[j] + t1
+        qz = s20 * px[j] + s21 * py[j] + s22 * pz[j] + t2
+        aj = sa[j]; bj = sb[j]
+
+        dmin = 1.0e30
+        for i in range(n):
+            dx = px[i] - qx
+            dy = py[i] - qy
+            dz = pz[i] - qz
+            dd = dx * dx + dy * dy + dz * dz
+            d2[i] = dd
+            dmin = min(dmin, dd)
+        if dmin < sym_dist_sq:
+            return True, 0.0
+
+        for i in range(n):
+            # dist_sq**3 == r^6 and dist_sq**6 == r^12 (gfortran lowers the integer
+            # powers to the same multiplications); one reciprocal serves both.
+            inv6 = 1.0 / (d2[i] * d2[i] * d2[i])
+            sym_vdw += (sa[i] * aj) * (inv6 * inv6) - (sb[i] * bj) * inv6
+
+    # NB the ceiling is on the UNSCALED sum (check_set_sym.f:166); scale_lig_lig_vdw
+    # is applied by the caller. No early exit is possible while summing: the -B/r^6
+    # terms are negative, so a running sum can cross the ceiling and come back under.
+    if sym_vdw > max_lig_lig_vdw:
+        return True, sym_vdw
+    return False, sym_vdw
+
+
 @njit(cache=True, fastmath=_FM)
 def _score_conf_kernel(conf_start, conf_end, coord_xyz, coml, comr, rot,
                        allmin, allmax,
@@ -696,7 +789,7 @@ def _combine_matches(candidate_pairs, n_pairs, lig_xyz, rec_xyz, disl, disr, tol
 def _run_matching_kernel(lig_xyz, rec_xyz, disl, disr,
                          minnodes, maxnodes, cmatch,
                          dislim, disstep, dismax, matchgoal, match_method,
-                         lig_color, rec_color, colortable, cap, use_kabsch):
+                         lig_color, rec_color, colortable, cap, use_kabsch, full_sweep):
     """search.f:326-389: seed loop + adaptive tolerance. Returns arrays+nmatch."""
     L = lig_xyz.shape[0]
     R = rec_xyz.shape[0]
@@ -750,11 +843,18 @@ def _run_matching_kernel(lig_xyz, rec_xyz, disl, disr,
                     minnodes, maxnodes, coml, comr, rot, matched_lig_out, matched_rec_out,
                     nmatch, clique_nodes, dfs_cursor, hash_table, hash_mask,
                     matched_lig_scratch, matched_rec_scratch, rotation_scratch, center0_scratch, center1_scratch, corr_scratch, use_kabsch)
-                if nmatch >= goal:
+                if nmatch >= goal and not full_sweep:
                     break
-            if nmatch >= goal:
+            if nmatch >= goal and not full_sweep:
                 break
 
+        # `full_sweep` chooses where match_goal is tested. The DOCK this package ships
+        # (and a classic dock64) leaves the seed loops the moment the goal is reached
+        # (search.f90:319-327), landing a few matches past it. Builds from before that
+        # exit -- the SymDOCK binary among them -- only test the goal here, after a
+        # *complete* sweep over every (seed_lig, seed_rec) pair, so they overshoot by
+        # however much that sweep yields: goal 1000 -> 1260, 4300, 5147 on the SymDOCK
+        # reference case, and a different orientation ends up scoring best.
         if match_method == 1:
             keep_going = False
         elif match_method == 2:
@@ -784,12 +884,18 @@ def _dock_orient_loop(nmatch, coml_all, comr_all, rot_all,
                       ab_coeffs, vdw_affine, vdw_invgrid, gp0, gp1, gp2, vdw_xn_max,
                       solv_heavy, solv_hydrogen, solv_smax, solv_sperang,
                       escale, vscale, solvscale,
-                      bmpvdw, bmpvdwrigid, nsav):
+                      bmpvdw, bmpvdwrigid, nsav,
+                      use_sym, sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw,
+                      scale_lig_lig_vdw, sym_scratch):
     """Score every orientation and keep the top-``nsav`` sets.
 
     Stage B (phi/solv) is deferred: a conformer's electrostatics/desolvation are
     only ever read when assembling a set all of whose conformers are ``_OK``, so
     the set table is walked *first* to mark which conformers any surviving set.
+
+    With ``use_sym``, SymDOCK's ligand-ligand term is added to that same walk (see
+    ``_sym_vdw_set``); without it every ``sym_*`` argument is ignored and the
+    arithmetic is bit-identical to plain DOCK 3.8.
     """
     n_confs = conf_coord.shape[0]
     n_sets = set_conf.shape[0]
@@ -804,6 +910,9 @@ def _dock_orient_loop(nmatch, coml_all, comr_all, rot_all,
     # single walk, just split either side of stage B).
     set_ok = np.empty(n_sets, dtype=np.bool_)
     conf_needed = np.empty(n_confs, dtype=np.bool_)
+    # scaled lig-lig term per set, for the current match; written and read only
+    # for sets that pass the symmetry gate, so it never needs clearing
+    sym_set = np.empty(n_sets)
 
     # saved list (sorted ascending by total); +1 slot to absorb the insert
     sv_total = np.empty(nsav + 1)
@@ -811,6 +920,7 @@ def _dock_orient_loop(nmatch, coml_all, comr_all, rot_all,
     sv_vdw = np.empty(nsav + 1)
     sv_polar = np.empty(nsav + 1)
     sv_apolar = np.empty(nsav + 1)
+    sv_sym = np.empty(nsav + 1)
     sv_set = np.empty(nsav + 1, dtype=np.int64)
     sv_match = np.empty(nsav + 1, dtype=np.int64)
 
@@ -818,6 +928,7 @@ def _dock_orient_loop(nmatch, coml_all, comr_all, rot_all,
     nsaved = 0
     saw_outside = 0
     saw_bumped = 0
+    saw_sym_fail = 0
 
     for match_idx in range(nmatch):
         coml = coml_all[match_idx]
@@ -860,6 +971,23 @@ def _dock_orient_loop(nmatch, coml_all, comr_all, rot_all,
                 if c_status[set_conf[s, j]] != _OK:
                     ok = False
                     break
+            if ok and use_sym:
+                # score_sets.f:296-313 runs this *before* the conformer statuses.
+                # Both are conjuncts of "this set can be saved", so the order cannot
+                # change which sets are saved, their scores, or the order they reach
+                # the top-N insertion in -- it only decides whether a set that already
+                # failed stage A still gets symmetry-checked. Checking it last keeps
+                # the N^2 scan off sets that can never be saved; for exact Fortran
+                # saw_sym_fail parity, drop the `ok and`.
+                fails, sym_vdw = _sym_vdw_set(
+                    set_conf[s], n_confs_in_set, conf_coord, coord_xyz, coml, comr, rot,
+                    pos_sqrt_a, pos_sqrt_b,
+                    sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, sym_scratch)
+                if fails:
+                    ok = False
+                    saw_sym_fail = 1
+                else:
+                    sym_set[s] = scale_lig_lig_vdw * sym_vdw
             set_ok[s] = ok
             if ok:
                 any_set = True
@@ -892,7 +1020,14 @@ def _dock_orient_loop(nmatch, coml_all, comr_all, rot_all,
                 set_apolar += c_apolar[conf_id]
             set_vdw *= vscale; set_elec *= escale
             set_polar *= solvscale; set_apolar *= solvscale
-            total = set_vdw + set_elec + set_polar + set_apolar
+            # (use_sym is loop-invariant, so this branch costs nothing; written out
+            #  rather than adding a zero so the plain path stays bit-identical)
+            if use_sym:
+                set_sym = sym_set[s]
+                total = set_vdw + set_elec + set_polar + set_apolar + set_sym
+            else:
+                set_sym = 0.0
+                total = set_vdw + set_elec + set_polar + set_apolar
 
             # --- save_set_score insertion (strict-inequality tie rule) ---
             n = nsaved
@@ -914,6 +1049,7 @@ def _dock_orient_loop(nmatch, coml_all, comr_all, rot_all,
                 sv_vdw[k] = sv_vdw[k - 1]
                 sv_polar[k] = sv_polar[k - 1]
                 sv_apolar[k] = sv_apolar[k - 1]
+                sv_sym[k] = sv_sym[k - 1]
                 sv_set[k] = sv_set[k - 1]
                 sv_match[k] = sv_match[k - 1]
             sv_total[pos] = total
@@ -921,14 +1057,15 @@ def _dock_orient_loop(nmatch, coml_all, comr_all, rot_all,
             sv_vdw[pos] = set_vdw
             sv_polar[pos] = set_polar
             sv_apolar[pos] = set_apolar
+            sv_sym[pos] = set_sym
             sv_set[pos] = s
             sv_match[pos] = match_idx
             nsaved += 1
             if nsaved > nsav:
                 nsaved = nsav
 
-    return (numscored, nsaved, saw_outside, saw_bumped,
-            sv_total, sv_elec, sv_vdw, sv_polar, sv_apolar, sv_set, sv_match)
+    return (numscored, nsaved, saw_outside, saw_bumped, saw_sym_fail,
+            sv_total, sv_elec, sv_vdw, sv_polar, sv_apolar, sv_sym, sv_set, sv_match)
 
 
 # --------------------------------------------------------------------------- #
@@ -978,7 +1115,8 @@ def _sim_energy(delta, coml, rec_center_base, rotation_base, set_confs, n_set_co
                 phi_coeffs, phi_affine, phiscale,
                 ab_coeffs, vdw_affine, vdw_invgrid, gp0, gp1, gp2, vdw_xn_max,
                 solv_heavy, solv_hydrogen, solv_smax, solv_sperang,
-                escale, vscale, solvscale, bmpvdw):
+                escale, vscale, solvscale, bmpvdw,
+                use_sym, sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, scale_lig_lig_vdw, sym_scratch):
     """Objective for the simplex (sim_energy.f -> euler2rot + rigid_min).
 
     Applies the 6-DOF ``delta`` on top of the base pose (``coml``/``rec_center_base``/
@@ -992,6 +1130,15 @@ def _sim_energy(delta, coml, rec_center_base, rotation_base, set_confs, n_set_co
     single-conf-at-a-time loop had already paid full price for every conf ahead of
     the offending one. Each accumulator still sums in ``k`` order, so a surviving
     pose's components are bit-identical to the fused version.
+
+    With ``use_sym`` (params.minimize_sym) SymDOCK's ligand-ligand term is recomputed
+    from the trial pose and minimized along with the grid score, and its rejections
+    become the same ``_BIG_ENERGY`` wall as a bump. It has to be recomputed every
+    call: the operator is fixed in the receptor frame while ``delta`` moves the
+    molecule inside it, so ``R @ (M @ x) + t != M @ (R @ x + t)`` -- the molecule and
+    its image do not move together, and there is nothing to carry over. Without
+    ``use_sym`` this is exactly plain DOCK 3.8 and ``sym`` is 0.0, which is what the
+    symdock fork itself does (minimizer.f:95).
     """
     # rot_delta/rotation_scratch/rec_center_scratch are caller-owned scratch (allocated once per pose in
     # _minimize_pose_kernel): these three np.empty calls were the refiner's
@@ -1018,8 +1165,19 @@ def _sim_energy(delta, coml, rec_center_base, rotation_base, set_confs, n_set_co
             allmin, allmax, pos_sqrt_a, pos_sqrt_b,
             ab_coeffs, vdw_affine, vdw_invgrid, gp0, gp1, gp2, vdw_xn_max, bmpvdw)
         if status != _OK:  # OUTSIDEGRIDS or BUMPED -> huge (rigid_min.f:174-200)
-            return _BIG_ENERGY, 0.0, 0.0, 0.0, 0.0
+            return _BIG_ENERGY, 0.0, 0.0, 0.0, 0.0, 0.0
         set_vdw += vdw
+    # between stage A and stage B, where score_sets.f puts it: a trial pose the
+    # symmetry filters reject pays no phi/solv
+    set_sym = 0.0
+    if use_sym:
+        fails, sym_vdw = _sym_vdw_set(
+            set_confs, n_set_confs, conf_coord, coord_xyz,
+            coml, rec_center_scratch, rotation_scratch, pos_sqrt_a, pos_sqrt_b,
+            sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, sym_scratch)
+        if fails:
+            return _BIG_ENERGY, 0.0, 0.0, 0.0, 0.0, 0.0
+        set_sym = scale_lig_lig_vdw * sym_vdw
     for k in range(n_set_confs):
         c = set_confs[k]
         elec, polar_desolv, apolar_desolv = _stage_b_conf(
@@ -1029,8 +1187,8 @@ def _sim_energy(delta, coml, rec_center_base, rotation_base, set_confs, n_set_co
             solv_heavy, solv_hydrogen, solv_smax, solv_sperang)
         set_elec += elec; set_polar += polar_desolv; set_apolar += apolar_desolv
     set_elec *= escale; set_vdw *= vscale; set_polar *= solvscale; set_apolar *= solvscale
-    total = set_elec + set_vdw + set_polar + set_apolar
-    return total, set_elec, set_vdw, set_polar, set_apolar
+    total = set_elec + set_vdw + set_polar + set_apolar + set_sym
+    return total, set_elec, set_vdw, set_polar, set_apolar, set_sym
 
 
 @njit(cache=True, fastmath=_FM)
@@ -1042,7 +1200,8 @@ def _minimize_pose_kernel(coml, rec_center_base, rotation_base, set_confs, n_set
                           solv_heavy, solv_hydrogen, solv_smax, solv_sperang,
                           escale, vscale, solvscale, bmpvdw,
                           rot_step, trn_step, converge_tol, max_iter, restart_threshold,
-                          seed):
+                          seed,
+                          use_sym, sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, scale_lig_lig_vdw, sym_scratch):
     """Nelder-Mead simplex + restart loop (dockmin_sim.f + sim_simplex.f).
 
     Minimizes the 6-DOF rigid-body delta about the base pose. Returns
@@ -1071,7 +1230,8 @@ def _minimize_pose_kernel(coml, rec_center_base, rotation_base, set_confs, n_set
         phi_coeffs, phi_affine, phiscale,
         ab_coeffs, vdw_affine, vdw_invgrid, gp0, gp1, gp2, vdw_xn_max,
         solv_heavy, solv_hydrogen, solv_smax, solv_sperang,
-        escale, vscale, solvscale, bmpvdw)[0]
+        escale, vscale, solvscale, bmpvdw,
+        use_sym, sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, scale_lig_lig_vdw, sym_scratch)[0]
     i_best = 0
     n_iter = 0
     np.random.seed(seed)
@@ -1090,7 +1250,8 @@ def _minimize_pose_kernel(coml, rec_center_base, rotation_base, set_confs, n_set
             phi_coeffs, phi_affine, phiscale,
             ab_coeffs, vdw_affine, vdw_invgrid, gp0, gp1, gp2, vdw_xn_max,
             solv_heavy, solv_hydrogen, solv_smax, solv_sperang,
-            escale, vscale, solvscale, bmpvdw)[0]
+            escale, vscale, solvscale, bmpvdw,
+            use_sym, sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, scale_lig_lig_vdw, sym_scratch)[0]
 
         # build the other n_vars vertices by uniform ±step kicks (dockmin_sim.f:211-244)
         for i in range(1, n_points):
@@ -1106,7 +1267,8 @@ def _minimize_pose_kernel(coml, rec_center_base, rotation_base, set_confs, n_set
                 phi_coeffs, phi_affine, phiscale,
                 ab_coeffs, vdw_affine, vdw_invgrid, gp0, gp1, gp2, vdw_xn_max,
                 solv_heavy, solv_hydrogen, solv_smax, solv_sperang,
-                escale, vscale, solvscale, bmpvdw)[0]
+                escale, vscale, solvscale, bmpvdw,
+                use_sym, sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, scale_lig_lig_vdw, sym_scratch)[0]
 
         # --- Nelder-Mead inner loop (sim_simplex.f:2000) ---
         while True:
@@ -1146,7 +1308,8 @@ def _minimize_pose_kernel(coml, rec_center_base, rotation_base, set_confs, n_set
                 phi_coeffs, phi_affine, phiscale,
                 ab_coeffs, vdw_affine, vdw_invgrid, gp0, gp1, gp2, vdw_xn_max,
                 solv_heavy, solv_hydrogen, solv_smax, solv_sperang,
-                escale, vscale, solvscale, bmpvdw)[0]
+                escale, vscale, solvscale, bmpvdw,
+                use_sym, sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, scale_lig_lig_vdw, sym_scratch)[0]
 
             if e_reflected <= energies[i_low]:
                 # better than best -> try an expansion
@@ -1160,7 +1323,8 @@ def _minimize_pose_kernel(coml, rec_center_base, rotation_base, set_confs, n_set
                     phi_coeffs, phi_affine, phiscale,
                     ab_coeffs, vdw_affine, vdw_invgrid, gp0, gp1, gp2, vdw_xn_max,
                     solv_heavy, solv_hydrogen, solv_smax, solv_sperang,
-                    escale, vscale, solvscale, bmpvdw)[0]
+                    escale, vscale, solvscale, bmpvdw,
+                    use_sym, sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, scale_lig_lig_vdw, sym_scratch)[0]
                 if e_expanded < energies[i_low]:
                     for j in range(n_vars):
                         simplex[i_high, j] = expanded[j]
@@ -1185,7 +1349,8 @@ def _minimize_pose_kernel(coml, rec_center_base, rotation_base, set_confs, n_set
                     phi_coeffs, phi_affine, phiscale,
                     ab_coeffs, vdw_affine, vdw_invgrid, gp0, gp1, gp2, vdw_xn_max,
                     solv_heavy, solv_hydrogen, solv_smax, solv_sperang,
-                    escale, vscale, solvscale, bmpvdw)[0]
+                    escale, vscale, solvscale, bmpvdw,
+                    use_sym, sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, scale_lig_lig_vdw, sym_scratch)[0]
                 if e_expanded < energies[i_high]:
                     for j in range(n_vars):
                         simplex[i_high, j] = expanded[j]
@@ -1204,7 +1369,8 @@ def _minimize_pose_kernel(coml, rec_center_base, rotation_base, set_confs, n_set
                                 phi_coeffs, phi_affine, phiscale,
                                 ab_coeffs, vdw_affine, vdw_invgrid, gp0, gp1,
                                 gp2, vdw_xn_max, solv_heavy, solv_hydrogen, solv_smax,
-                                solv_sperang, escale, vscale, solvscale, bmpvdw)[0]
+                                solv_sperang, escale, vscale, solvscale, bmpvdw,
+                                use_sym, sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, scale_lig_lig_vdw, sym_scratch)[0]
             else:
                 # middling reflection -> keep it
                 for j in range(n_vars):
@@ -1226,7 +1392,7 @@ def _minimize_pose_kernel(coml, rec_center_base, rotation_base, set_confs, n_set
     best_delta = np.empty(n_vars)
     for j in range(n_vars):
         best_delta[j] = simplex[i_best, j]
-    total, elec, vdw, polar_desolv, apolar_desolv = _sim_energy(
+    total, elec, vdw, polar_desolv, apolar_desolv, sym = _sim_energy(
         best_delta, coml, rec_center_base, rotation_base, set_confs, n_set_confs,
         conf_coord, coord_xyz,
         pos_charge, pos_polar, pos_apolar, pos_sqrt_a, pos_sqrt_b, pos_use_hydrogen, allmin, allmax,
@@ -1234,7 +1400,8 @@ def _minimize_pose_kernel(coml, rec_center_base, rotation_base, set_confs, n_set
         phi_coeffs, phi_affine, phiscale,
         ab_coeffs, vdw_affine, vdw_invgrid, gp0, gp1, gp2, vdw_xn_max,
         solv_heavy, solv_hydrogen, solv_smax, solv_sperang,
-        escale, vscale, solvscale, bmpvdw)
+        escale, vscale, solvscale, bmpvdw,
+        use_sym, sym_rot, sym_trans, sym_dist_sq, max_lig_lig_vdw, scale_lig_lig_vdw, sym_scratch)
 
     # rot_delta is dead after the last _sim_energy, so it is safe to reuse here.
     # rot_final/comr_final must stay fresh allocations though — they escape to
@@ -1250,4 +1417,5 @@ def _minimize_pose_kernel(coml, rec_center_base, rotation_base, set_confs, n_set
     comr_final[0] = rec_center_base[0] + best_delta[3]
     comr_final[1] = rec_center_base[1] + best_delta[4]
     comr_final[2] = rec_center_base[2] + best_delta[5]
-    return best_delta, total, elec, vdw, polar_desolv, apolar_desolv, rot_final, comr_final, n_iter
+    return (best_delta, total, elec, vdw, polar_desolv, apolar_desolv, sym,
+            rot_final, comr_final, n_iter)

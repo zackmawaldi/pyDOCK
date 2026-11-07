@@ -17,12 +17,13 @@ pyDOCK/
 │   ├── phi.py             # PhiGrid + read_phi
 │   ├── vdw.py             # VdwGrid + VdwParams + read_vdw + read_vdw_params
 │   ├── solv.py            # SolvGrid + read_solv
-│   └── spheres.py         # MatchingSpheres + read_matching_spheres (.sph)
+│   ├── spheres.py         # MatchingSpheres + read_matching_spheres (.sph)
+│   └── symmetry.py        # Symmetry + read_affine (SymDOCK's affine operator)
 ├── ligand/
 │   ├── __init__.py        # Ligand, Pose dataclasses
 │   ├── db2.py             # read_db2 -> list[Ligand] (M/A/B/R/X/C/S records)
 │   └── mol2.py            # iter_poses generator
-└── scoring.py             # ScoreComponents + score_pose
+└── scoring.py             # ScoreComponents + score_pose + symmetry_vdw
 ```
 
 The leading-underscore modules (`_fortran_io`, `_precomp`) are private:

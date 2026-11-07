@@ -123,6 +123,15 @@ pydock dock DOCKFILES LIGANDS... [-o DIR] [--engine numba|fortran] [--dock-exec 
   `poses.mol2.gz`, for large screens: every molecule's scores are still kept. Results are saved
   as each source is done. A stopped screen is resumed by rerunning the same command.
 
+**SymDOCK.** When the dock files hold an `affine_transformation.txt`, pyDOCK docks into a
+symmetric stack (Smith et al., *JCIM* 2024, 64, 425): every pose is also scored against the
+symmetry mate that operator makes, poses that clash with their own mate are thrown away, and the
+ligand-ligand van der Waals energy joins the score — an `l-l_vdW` column in OUTDOCK and a
+`lig_lig_vdw` column in `scores.csv.gz`. `sym_dist_thresh`, `max_lig_lig_vdw` and
+`scale_lig_lig_vdw` in INDOCK tune it. Only the numba engine implements it; the Fortran DOCK this
+package ships is stock DOCK 3.8 (`--dock-exec` can run a SymDOCK build). See
+[`docs/pyDOCK/17-symdock.md`](docs/pyDOCK/17-symdock.md).
+
 In Python, pyDOCK's own functions dock one ligand at a time:
 
 ```python

@@ -6,6 +6,7 @@ Reference:
     dock3/src/chemscore.f       — vdw interpolation, outside-grid clamping
     dock3/src/solvation_score.f — solv interpolation, H vs heavy branch
     dock3/src/score_min.f:171   — vdwscore = vdwasum - vdwbsum
+    symdock/src/check_set_sym.f — SymDOCK's ligand vs. its own symmetry mate
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .grids import Dockfiles
+from .grids import Dockfiles, Symmetry
 from .grids.phi import PhiGrid
 from .grids.solv import SolvGrid
 from .grids.vdw import VdwGrid
@@ -202,11 +203,75 @@ def score_pose_by_atom(xyz: np.ndarray, lig: Ligand, dockfiles: Dockfiles) -> At
     )
 
 
+@dataclass(frozen=True)
+class SymmetryTerm:
+    """SymDOCK's ligand-ligand term for one pose, and why it was rejected."""
+    energy: float            # the UNSCALED sum over every ordered pair (kcal/mol)
+    min_distance_sq: float   # min over every ordered pair of |x_i - x'_j|^2 (Å^2)
+    rejected: bool           # too close, or energy above max_lig_lig_vdw
+
+
+def symmetry_vdw(xyz: np.ndarray, sqrt_a: np.ndarray, sqrt_b: np.ndarray,
+                 symmetry: Symmetry, *, dist_threshold: float,
+                 max_lig_lig_vdw: float) -> SymmetryTerm:
+    """Lennard-Jones between a pose and its symmetry image (check_set_sym.f).
+
+    ``xyz`` (N, 3) is the pose already in the receptor frame -- :attr:`DockedPose.xyz`.
+    ``sqrt_a`` / ``sqrt_b`` are per-atom sqrt(A) / sqrt(B)
+    (``dockfiles.vdw_params.sqrt_a[lig.vdwtype - 1]``); pairs combine geometrically,
+    ``A_ij = sqrt(A_i) * sqrt(A_j)``. Every ordered pair contributes, ``i == j``
+    included; the sum is not halvable, since the operator is not an involution.
+
+    This is the readable twin of ``_kernels._sym_vdw_set`` and the oracle its tests
+    check against: unlike the kernel it evaluates *every* pair even when the pose is
+    rejected, so ``energy`` and ``min_distance_sq`` together say which of the two
+    filters rejected it. O(N^2) memory, so it is for one pose at a time, not screening.
+    """
+    image = symmetry.apply(xyz)
+    delta = xyz[:, None, :] - image[None, :, :]          # [i, j] = x_i - x'_j
+    dist_sq = np.einsum("ijk,ijk->ij", delta, delta)
+    inv6 = 1.0 / (dist_sq * dist_sq * dist_sq)           # as the kernel: one reciprocal
+    lj = np.outer(sqrt_a, sqrt_a) * inv6 * inv6 - np.outer(sqrt_b, sqrt_b) * inv6
+    energy = float(lj.sum())
+    min_distance_sq = float(dist_sq.min())
+    return SymmetryTerm(
+        energy=energy,
+        min_distance_sq=min_distance_sq,
+        rejected=bool(min_distance_sq < dist_threshold ** 2 or energy > max_lig_lig_vdw),
+    )
+
+
+def symmetry_vdw_pose(xyz: np.ndarray, lig: Ligand, dockfiles: Dockfiles,
+                      symmetry: Symmetry | None = None, *,
+                      dist_threshold: float = 2.0,
+                      max_lig_lig_vdw: float = 0.0) -> SymmetryTerm:
+    """:func:`symmetry_vdw` for a whole molecule, taking its vdW types from ``lig``.
+
+    ``symmetry`` defaults to ``dockfiles.symmetry``. The defaults for the two filters
+    are the paper's (2.0 Å) and the reference INDOCK's (0.0 kcal/mol), the same
+    defaults :class:`~pyDOCK.DockParams` carries.
+    """
+    if symmetry is None:
+        symmetry = dockfiles.symmetry
+    if symmetry is None:
+        raise ValueError("no symmetry operator: load dock files holding an "
+                         "affine_transformation.txt, or pass symmetry=")
+    return symmetry_vdw(xyz,
+                        dockfiles.vdw_params.sqrt_a[lig.vdwtype - 1],  # Fortran 1-indexed
+                        dockfiles.vdw_params.sqrt_b[lig.vdwtype - 1],
+                        symmetry,
+                        dist_threshold=dist_threshold,
+                        max_lig_lig_vdw=max_lig_lig_vdw)
+
+
 __all__ = [
     "ScoreComponents",
     "AtomScoreComponents",
+    "SymmetryTerm",
     "score_atoms",
     "score_pose",
     "score_pose_by_atom",
+    "symmetry_vdw",
+    "symmetry_vdw_pose",
     "volume_occluded",
 ]

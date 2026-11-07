@@ -276,6 +276,12 @@ def _pose_block(pose: "DockedPose", lig: "Ligand", number: int,
         _comment("Max Strain", _fmt_float(pose.max_strain)),
         _comment("Receptor Desolvation", _fmt_float(0.0)),       # not in scope
         _comment("Receptor Hydrophobic", _fmt_float(0.0)),       # not in scope
+    ]
+    # SymDOCK adds one line here (mol2write.f:185-187); plain DOCK 3.8 has none, and a
+    # pose without an operator carries lig_lig_vdw = None, so the layout stays DOCK's.
+    if pose.lig_lig_vdw is not None:
+        out.append(_comment("Lig-Lig vdW", _fmt_float(pose.lig_lig_vdw)))
+    out += [
         _comment("Total Energy", _fmt_float(pose.total)),
         _comment("Ligand Charge", _fmt_float(charge)),
     ]

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..grids import Dockfiles
+from ..grids import Dockfiles, Symmetry
 from ..ligand import Ligand
 from ._kernels import _minimize_pose_kernel
 from ._tables import ScoreTables, build_score_tables
@@ -21,7 +21,8 @@ from .params import DockParams
 
 def minimize(pose: DockedPose, lig: Ligand, dockfiles: Dockfiles,
              params: DockParams | None = None, seed: int = 0, *,
-             tables: ScoreTables | None = None) -> DockedPose:
+             tables: ScoreTables | None = None,
+             symmetry: Symmetry | None = None) -> DockedPose:
     """Rigid-body minimize ``pose`` and return a refined :class:`DockedPose`.
 
     Parameters
@@ -41,6 +42,13 @@ def minimize(pose: DockedPose, lig: Ligand, dockfiles: Dockfiles,
         also hoists out the scoring-box computation. Keyword-only, so the
         positional signature stays compatible with standalone callers; they can
         omit it and the tables are rebuilt per call (cheap, O(Ncoord)).
+    symmetry : SymDOCK's affine operator; defaults to ``dockfiles.symmetry``. It is
+        only used when ``params.minimize_sym`` is on, and then the ligand-ligand term
+        is minimized along with the grid score. Off (the default), the term is left
+        out of the objective and the refined pose reports ``lig_lig_vdw = 0.0`` --
+        what the symdock fork does (minimizer.f:95). Give this the same parameters
+        the pose was docked with: vertex 0 of the simplex is the incoming pose, and
+        it is only guaranteed to clear the symmetry filters under those.
     """
     if params is None:
         params = DockParams(verbose=False)  # internal fallback; don't spam the block
@@ -57,7 +65,15 @@ def minimize(pose: DockedPose, lig: Ligand, dockfiles: Dockfiles,
     phi, vdw, solv = dockfiles.phi, dockfiles.vdw, dockfiles.solv
     nx, ny, nz = int(vdw.n_points[0]), int(vdw.n_points[1]), int(vdw.n_points[2])
 
-    (best_delta, total, elec, vdw, polar_desolv, apolar_desolv,
+    if symmetry is None:
+        symmetry = dockfiles.symmetry
+    use_sym = symmetry is not None and params.minimize_sym
+    sym_rot = symmetry.rotation if use_sym else np.zeros((3, 3))
+    sym_trans = symmetry.translation if use_sym else np.zeros(3)
+    # allocated once per pose, not per simplex evaluation (see _sim_energy)
+    sym_scratch = np.empty((6, tables.coord_xyz.shape[0] if use_sym else 0))
+
+    (best_delta, total, elec, vdw, polar_desolv, apolar_desolv, sym,
      rotation_final, rec_center_final, n_iter) = \
         _minimize_pose_kernel(
             pose.lig_center, pose.rec_center, pose.rotation, set_confs, n_set_confs,
@@ -74,7 +90,10 @@ def minimize(pose: DockedPose, lig: Ligand, dockfiles: Dockfiles,
             float(params.bump_max),
             float(params.sim_rotation_step), float(params.sim_translation_step),
             float(params.sim_converge_tol), int(params.sim_max_iter),
-            float(params.sim_restart_threshold), int(seed))
+            float(params.sim_restart_threshold), int(seed),
+            use_sym, sym_rot, sym_trans,
+            float(params.sym_dist_thresh) ** 2, float(params.max_lig_lig_vdw),
+            float(params.scale_lig_lig_vdw), sym_scratch)
 
     # rebuild the refined coordinates: p = rec_center_final + rotation_final @ (x - lig_center)
     xyz = pose.xyz.copy()
@@ -89,6 +108,10 @@ def minimize(pose: DockedPose, lig: Ligand, dockfiles: Dockfiles,
         electrostatic=float(elec), van_der_waals=float(vdw),
         polar_desolv=float(polar_desolv), apolar_desolv=float(apolar_desolv),
         total=float(total),
+        # 0.0, not None, when the pose came from a symmetry run with minimize_sym off:
+        # the term really is absent from `total`, and l-l_vdW prints as 0.00, exactly
+        # as the symdock fork reports a minimized pose (minimizer.f:95).
+        lig_lig_vdw=None if pose.lig_lig_vdw is None else float(sym),
         total_strain=pose.total_strain, max_strain=pose.max_strain,
         xyz=xyz, lig_center=pose.lig_center, rec_center=rec_center_final,
         rotation=rotation_final,

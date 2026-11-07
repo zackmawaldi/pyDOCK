@@ -7,6 +7,7 @@ from pathlib import Path
 from .phi import PhiGrid, read_phi
 from .solv import SolvGrid, read_solv
 from .spheres import MatchingSpheres, read_matching_spheres
+from .symmetry import Symmetry, read_affine
 from .vdw import VdwGrid, VdwParams, read_vdw, read_vdw_params
 
 
@@ -18,12 +19,18 @@ class Dockfiles:
     ``matching_spheres`` is what the orientation search matches against; it is
     filled in by :func:`load_dockfiles` and stays ``None`` when a
     :class:`Dockfiles` is assembled from grids alone (scoring needs no spheres).
+
+    ``symmetry`` is SymDOCK's affine operator, loaded when the dock files hold an
+    ``affine_transformation.txt``. When it is there, docking adds the ligand's
+    interaction with its own symmetry mate to every score (see
+    :mod:`~pyDOCK.grids.symmetry`); when it is ``None``, docking is plain DOCK 3.8.
     """
     phi: PhiGrid
     vdw: VdwGrid
     vdw_params: VdwParams
     solv: SolvGrid
     matching_spheres: MatchingSpheres | None = None
+    symmetry: Symmetry | None = None
 
     def __str__(self) -> str:
         phi, vdw, solv = self.phi, self.vdw, self.solv
@@ -39,7 +46,8 @@ class Dockfiles:
             f"  vdw_params      : {n_types} vdw types\n"
             f"  solv            : {solv.pts_per_angstrom} pts/Å, "
             f"hydrogen grid {'present' if solv.has_hydrogen else 'absent'}\n"
-            f"  matching_spheres: {spheres}"
+            f"  matching_spheres: {spheres}\n"
+            f"  symmetry        : {self.symmetry or 'not loaded (plain DOCK 3.8)'}"
         )
 
 
@@ -53,8 +61,9 @@ DOCKFILE_NAMES = {
     "solvmap_file": "ligand.desolv.heavy*",
     "hydrogen_solvmap_file": "ligand.desolv.hydrogen*",
     "receptor_sphere_file": "matching_spheres.sph*",
+    "sym_affine_file": "affine_transformation.txt*",  # SymDOCK; absent = plain DOCK 3.8
 }
-OPTIONAL_DOCKFILES = {"hydrogen_solvmap_file"}
+OPTIONAL_DOCKFILES = {"hydrogen_solvmap_file", "sym_affine_file"}
 
 
 def find_dockfiles(dockfiles_dir: Path) -> dict[str, Path]:
@@ -97,6 +106,7 @@ def load_dockfiles(
     solv_heavy: str = DOCKFILE_NAMES["solvmap_file"],
     solv_hydrogen: str = DOCKFILE_NAMES["hydrogen_solvmap_file"],
     matching_spheres: str = DOCKFILE_NAMES["receptor_sphere_file"],
+    symmetry: str = DOCKFILE_NAMES["sym_affine_file"],
     cluster_idx: int = 1,
     verbose: bool = True,
 ) -> Dockfiles:
@@ -107,6 +117,8 @@ def load_dockfiles(
     choosing the first match. Pass a name without a wildcard to load an exact file.
     
     ``solv_hydrogen`` optional hydrogen solvation grid (see :func:`~pyDOCK.grids.read_solv`).
+    ``symmetry`` optional SymDOCK affine operator (see :func:`~pyDOCK.grids.read_affine`);
+    when the file is there, docking scores the ligand against its symmetry mate too.
     ``cluster_idx`` selects the sphere cluster (see :func:`~pyDOCK.read_matching_spheres`).
     ``phi.size`` is optional: if absent, the grid size is recovered from the phi grid
     itself (see :func:`~pyDOCK.grids.read_phi`).
@@ -121,6 +133,7 @@ def load_dockfiles(
     solv_heavy_path = _resolve(d, solv_heavy)
     solv_hydrogen_path = _resolve(d, solv_hydrogen, optional=True)
     spheres_path = _resolve(d, matching_spheres)
+    symmetry_path = _resolve(d, symmetry, optional=True)
 
     dockfiles = Dockfiles(
         phi=read_phi(phi_path, phi_size_path),
@@ -128,6 +141,7 @@ def load_dockfiles(
         vdw_params=read_vdw_params(vdw_params_path),
         solv=read_solv(solv_heavy_path, solv_hydrogen_path),
         matching_spheres=read_matching_spheres(spheres_path, cluster_idx=cluster_idx),
+        symmetry=None if symmetry_path is None else read_affine(symmetry_path),
     )
 
     if verbose:
@@ -139,6 +153,7 @@ def load_dockfiles(
             ("solv.heavy", solv_heavy_path),
             ("solv.hydrogen", solv_hydrogen_path),
             ("matching_spheres", spheres_path),
+            ("symmetry", symmetry_path),
         ):
             print(f"  {label:16s}: {path.name if path is not None else '(absent)'}")
         print(f"  {'phi grid_size':16s}: {dockfiles.phi.grid_size} "
@@ -155,6 +170,7 @@ __all__ = [
     "VdwParams",
     "SolvGrid",
     "MatchingSpheres",
+    "Symmetry",
     "find_dockfiles",
     "load_dockfiles",
     "read_phi",
@@ -162,4 +178,5 @@ __all__ = [
     "read_vdw_params",
     "read_solv",
     "read_matching_spheres",
+    "read_affine",
 ]

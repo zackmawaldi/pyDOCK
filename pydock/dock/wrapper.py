@@ -43,6 +43,16 @@ def dock(dockfiles, db2_files, *, indock=None, dock_exec=None, work_dir=None) ->
     """
     dock_exec = find_dock_exec(dock_exec)
     indock_text = Path(indock or Path(dockfiles) / "INDOCK").read_text()
+    # SymDOCK is pyDOCK-only: the DOCK this package builds is stock DOCK 3.8 and would
+    # stop on `sym_affine_file` ("keyword not recognized"), silently losing the
+    # ligand-ligand term if the keyword were dropped instead. A SymDOCK build passed as
+    # dock_exec does handle it, and the operator is linked in and repathed like any
+    # other dock file, so only the packaged executable is refused.
+    if "sym_affine_file" in find_dockfiles(dockfiles) and dock_exec == find_dock_exec(None):
+        raise ValueError(
+            f"{dockfiles} holds an affine_transformation.txt (SymDOCK), which the DOCK "
+            f"this package ships cannot score. Dock with the numba engine (pyDOCK "
+            f"implements SymDOCK), or pass a SymDOCK executable as dock_exec / --dock-exec.")
     with nullcontext(work_dir) if work_dir else tempfile.TemporaryDirectory(prefix="pydock_dock_") as work:
         os.makedirs(work, exist_ok=True)
         files = {key: short_path(os.path.abspath(path), work, "dockfiles") for key, path in find_dockfiles(dockfiles).items()}

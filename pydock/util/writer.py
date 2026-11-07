@@ -24,11 +24,11 @@ import os
 from pathlib import Path
 from typing import Iterable
 
-from pydock.dock.outdock import HEADER, end_lines, format_line
+from pydock.dock.outdock import HEADER, SYM_HEADER, end_lines, format_line
 
 COLUMNS = ("name", "source", "status", "rank", "total", "electrostatic", "van_der_waals",
-           "polar_desolv", "apolar_desolv", "total_strain", "max_strain", "setnum", "matchnum",
-           "matched", "numscored", "seconds")
+           "polar_desolv", "apolar_desolv", "lig_lig_vdw", "total_strain", "max_strain",
+           "setnum", "matchnum", "matched", "numscored", "seconds")  # (lig_lig_vdw: SymDOCK only)
 SCORES_FILE_NAME = "scores.csv.gz"
 POSES_FILE_NAME = "poses.mol2.gz"
 OUTDOCK_FILE_NAME = "OUTDOCK"
@@ -45,7 +45,8 @@ class ResultWriter:
     `poses=False`, mol2 text is dropped and no poses.mol2.gz is made (scores only).
     """
 
-    def __init__(self, out_dir, run_info: str = "", *, outdock: bool = False, poses: bool = True):
+    def __init__(self, out_dir, run_info: str = "", *, outdock: bool = False, poses: bool = True,
+                 symmetry: bool | None = None):
         self.out_dir = Path(out_dir)
         self.out_dir.mkdir(parents=True, exist_ok=True)
         names = [SCORES_FILE_NAME] + ([POSES_FILE_NAME] if poses else []) + ([OUTDOCK_FILE_NAME] if outdock else [])
@@ -58,6 +59,12 @@ class ResultWriter:
         self.molecules = 0  # (numbered in OUTDOCK, across commits)
         self._texts = [[] for _ in self.paths]  # (to append to each file at the next commit)
         self._source = None  # (OUTDOCK's current db2 file)
+        # Which OUTDOCK layout this run writes: SymDOCK's 192-wide line with l-l_vdW, or
+        # DOCK 3.8's. `symmetry` says so outright (screen.run knows from the dock files);
+        # left None it is taken from the first rows, which is right unless they happen to
+        # be all failures -- those carry no lig_lig_vdw to go on.
+        self._symmetry = symmetry
+        self._need_outdock_header = False
 
         header = f"# {run_info} outdock={outdock}{'' if poses else ' poses=False'}".replace("\n", " ")
         if self.progress_path.is_file():
@@ -66,8 +73,7 @@ class ResultWriter:
             for path in self.paths:
                 path.unlink(missing_ok=True)
             self._texts[0].append(_csv([COLUMNS]))
-            if outdock:
-                self._texts[self._outdock].append(HEADER + "\n")
+            self._need_outdock_header = outdock
             self.progress_path.write_text(f"{header}\n")
             self.commit()
 
@@ -93,6 +99,11 @@ class ResultWriter:
         if self._poses is not None:
             self._texts[self._poses].append(mol2)
         if self._outdock is not None:
+            if self._need_outdock_header and rows:
+                sym = (self._symmetry if self._symmetry is not None
+                       else any(row.get("lig_lig_vdw") is not None for row in rows))
+                self._texts[self._outdock].append((SYM_HEADER if sym else HEADER) + "\n")
+                self._need_outdock_header = False
             self._texts[self._outdock] += [line + "\n" for row in rows for line in self._outdock_lines(row)]
 
     def _outdock_lines(self, row):

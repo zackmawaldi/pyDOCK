@@ -155,10 +155,11 @@ def run_matching(lig_xyz, rec_xyz, lig_dists, rec_dists, params,
     if colortable is None:
         colortable = np.zeros((MAX_SPHERES + 1, MAX_SPHERES + 1), dtype=np.int64)
 
-    # Size the orientation buffer (DOCK's ``cap``). match_method 2 stops at
-    # match_goal (plus a small single-sweep overshoot), so a tight size avoids a
-    # ~70 MB alloc per ligand. Methods 1/3 have no goal cutoff -> keep the large size.
-    if params.match_method == 2:
+    # Size the orientation buffer (DOCK's ``cap``). match_method 2 stops within a few
+    # matches of match_goal, so a tight size avoids a ~70 MB alloc per ligand. Methods
+    # 1/3 have no goal cutoff, and match_full_sweep overshoots the goal by an amount
+    # only the data decides -> keep the large size. (DOCK's own cap: MAXOR = 1,000,000.)
+    if params.match_method == 2 and not params.match_full_sweep:
         orient_buffer_size = int(params.match_goal) + 5000
 
     lig_xyz = np.ascontiguousarray(lig_xyz, dtype=np.float64)
@@ -176,7 +177,7 @@ def run_matching(lig_xyz, rec_xyz, lig_dists, rec_dists, params,
         float(params.distance_tol), float(params.distance_step), float(params.distance_max),
         int(params.match_goal), int(params.match_method),
         lig_color, rec_color, colortable, int(orient_buffer_size),
-        bool(params.orient_kabsch))
+        bool(params.orient_kabsch), bool(params.match_full_sweep))
 
     return {
         "lig_center": lig_center[:n_orientations],

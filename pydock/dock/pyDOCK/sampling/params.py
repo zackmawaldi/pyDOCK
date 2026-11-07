@@ -45,6 +45,38 @@ class DockParams:
     '''    
     orient_kabsch: bool = False
 
+    '''
+    match_full_sweep:
+    Where match_method 2 tests match_goal. False (the default) = the DOCK this package
+    ships and a classic dock64: leave the seed loops as soon as the goal is reached
+    (search.f90:319-327), so `matched` lands a few past match_goal. True = DOCK builds
+    from before that exit, the SymDOCK binary among them: the goal is only tested after
+    a complete sweep over every (ligand sphere, receptor sphere) seed pair, so a sweep
+    always finishes and `matched` overshoots by whatever it yields -- 1260, 4300, 5147
+    for match_goal 1000 on the SymDOCK reference case. Those extra orientations change
+    which pose scores best, so this has to match the binary being compared against.
+    Costs proportionally more time, which is why it is not the default.
+    '''
+    match_full_sweep: bool = False
+
+    '''
+    minimize_sym:
+    Whether the rigid-body minimizer's objective includes SymDOCK's ligand-ligand term.
+
+    minimize_sym=False -> what the symdock fork does: minimizer.f:95 hard-sets the term to
+                          zero, so a minimized pose is refined against the protein grids
+                          alone and reports l-l_vdW = 0.00 and a Total without it. Default,
+                          for parity with the dock64_affine binary.
+    minimize_sym=True  -> the term is recomputed from the trial pose at every simplex
+                          evaluation and minimized along with the grid score. Scientifically
+                          the more sensible thing to do, and the point of SymDOCK, but it
+                          costs ~6-7x per evaluation (an N^2 atom-pair loop against ~N grid
+                          lookups) and cannot be compared against the Fortran.
+
+    With minimize_sym=False a pose's pre- and post-minimization Totals are not comparable,
+    since only the former carries the lig-lig term. That is faithful, not a bug.
+    '''
+
     # gating / bumps
     bump_max: float = 10.0             # per-flexible-group vdw bump cutoff (INDOCK bump_maximum) (Fortran: bmpvdw)
     bump_rigid: float = 10.0           # rigid-fragment vdw bump cutoff (INDOCK bump_rigid) (Fortran: bmpvdwrigid)
@@ -81,6 +113,20 @@ class DockParams:
     sim_converge_tol: float = 0.1      # convergence: |E_hi - E_lo| threshold (kcal) (Fortran: sim_cnvrge)
     min_cut: float = 1.0e15            # skip minimizing poses scoring above this
     iseed: int = 777                   # RNG seed
+
+    # SymDOCK: the ligand's interaction with its own symmetry mate (check_set_sym.f,
+    # dokw.f:656-667). Only used when the dock files hold an affine_transformation.txt
+    # (Dockfiles.symmetry). The symdock fork gives these no defaults at all -- setdef.f
+    # has no entry, so an INDOCK that omits one gets whatever the uninitialized `real`
+    # held. These are the paper's values, which the reference INDOCK also uses.
+    sym_dist_thresh: float = 2.0       # reject a pose with any atom this close (Å) to the mate (Fortran: sym_thresh)
+    max_lig_lig_vdw: float = 0.0       # reject a pose whose UNSCALED lig-lig vdW is above this
+    scale_lig_lig_vdw: float = 1.0     # weight of the lig-lig vdW term in Total
+    sym_affine_file: str = ""          # INDOCK's path to the operator; pyDOCK finds it by name
+                                       #   instead (as it does every dock file), and only uses
+                                       #   this to notice an INDOCK that asks for SymDOCK when
+                                       #   the dock files have no affine_transformation.txt
+    minimize_sym: bool = False         # pyDOCK extension; see the note below
     
     
     # unrecognized keywords from the INDOCK file (for logging / debugging)
@@ -107,7 +153,7 @@ class DockParams:
         section("matching", ["match_method", "distance_tol", "distance_step",
                              "distance_max", "match_goal", "timeout",
                              "min_nodes", "max_nodes", "chemical_matching",
-                             "orient_kabsch"])
+                             "orient_kabsch", "match_full_sweep"])
         section("gating", ["bump_max", "bump_rigid", "mol2_score_max"])
         section("filters", ["check_clash", "check_strain",
                             "total_strain", "max_strain"])
@@ -118,6 +164,9 @@ class DockParams:
         section("minimize", ["minimize", "sim_max_iter", "sim_translation_step",
                              "sim_rotation_step", "sim_restart_threshold",
                              "sim_converge_tol", "min_cut", "iseed"])
+        section("symmetry (SymDOCK)", ["sym_affine_file", "sym_dist_thresh",
+                                       "max_lig_lig_vdw", "scale_lig_lig_vdw",
+                                       "minimize_sym"])
         section("unrecognised/unimplemented keywords in INDOCK", ["unrecognized"])
         return "\n".join(lines)
 
@@ -142,6 +191,9 @@ _FLOAT_KEYS = {
     "sim_need_to_restart": "sim_restart_threshold",
     "sim_cnvrge": "sim_converge_tol",
     "min_cut": "min_cut",
+    "sym_dist_thresh": "sym_dist_thresh",
+    "max_lig_lig_vdw": "max_lig_lig_vdw",
+    "scale_lig_lig_vdw": "scale_lig_lig_vdw",
 }
 _INT_KEYS = {
     "match_method": "match_method",
@@ -187,6 +239,16 @@ def read_indock(path: Path, verbose: bool = True) -> DockParams:
                 values["check_clash"] = not arg.lower().startswith("n")
             elif key == "check_strain":
                 values["check_strain"] = not arg.lower().startswith("n")
+            elif key == "sym_affine_file":
+                # Recorded, not followed: pyDOCK finds the operator in the dock files by
+                # DOCK's name, as it does every grid (see load_dockfiles).
+                values["sym_affine_file"] = arg
+            elif key == "minimize_sym":
+                # pyDOCK extension; see DockParams.minimize_sym
+                values["minimize_sym"] = arg.lower() in ("yes", "true", "1")
+            elif key == "match_full_sweep":
+                # pyDOCK extension; see DockParams.match_full_sweep
+                values["match_full_sweep"] = arg.lower() in ("yes", "true", "1")
             elif key == "orient_kabsch":
                 # pyDOCK extension; see DockParams.orient_kabsch
                 values["orient_kabsch"] = arg.lower() in ("yes", "true", "1")

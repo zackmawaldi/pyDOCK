@@ -65,7 +65,10 @@ def run(dockfiles, ligands, out_dir="docking_results", *, engine="numba", indock
     indock = Path(indock or dockfiles / "INDOCK").resolve()
     if not indock.is_file():
         raise FileNotFoundError(f"INDOCK not found: {indock}")
-    find_dockfiles(dockfiles)  # (fail here, not in every worker)
+    found = find_dockfiles(dockfiles)  # (fail here, not in every worker)
+    # SymDOCK's OUTDOCK carries a column DOCK 3.8's does not, and the writer needs to know
+    # before the first row (find_dockfiles names the operator only when the dock files hold one)
+    symmetric = "sym_affine_file" in found
     if engine == "fortran":
         dock_exec = str(wrapper.find_dock_exec(dock_exec))
     spec = (engine, str(dockfiles), str(indock), dock_exec, poses)
@@ -77,7 +80,8 @@ def run(dockfiles, ligands, out_dir="docking_results", *, engine="numba", indock
     out_dir = Path(out_dir)
 
     start = time.time()
-    with ResultWriter(out_dir, run_info, outdock=outdock, poses=poses) as writer:
+    with ResultWriter(out_dir, run_info, outdock=outdock, poses=poses,
+                      symmetry=symmetric) as writer:
         todo = [s for s in sources if s not in writer.done]
         logger.info(f"{len(sources):,} sources, {len(sources) - len(todo):,} already done: docking "
                     f"{len(todo):,} with {engine}, {n_jobs} at a time -> {out_dir}")

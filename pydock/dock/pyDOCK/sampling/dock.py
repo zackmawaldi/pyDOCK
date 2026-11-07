@@ -20,7 +20,7 @@ from time import perf_counter
 
 import numpy as np
 
-from ..grids import Dockfiles, MatchingSpheres
+from ..grids import Dockfiles, MatchingSpheres, Symmetry
 from ..ligand import Ligand
 from ..scoring import AtomScoreComponents, score_pose_by_atom
 from ._kernels import _dock_orient_loop
@@ -30,8 +30,8 @@ from .params import DockParams
 
 
 # the fields of a pose that OUTDOCK lists (DockedPose's attributes of the same names)
-OUTDOCK_POSE_FIELDS = ("rank", "setnum", "matchnum", "electrostatic", "van_der_waals", "polar_desolv",
-                       "apolar_desolv", "total_strain", "max_strain", "total")
+OUTDOCK_POSE_FIELDS = ("rank", "setnum", "matchnum", "electrostatic", "lig_lig_vdw", "van_der_waals",
+                       "polar_desolv", "apolar_desolv", "total_strain", "max_strain", "total")
 
 
 @dataclass(frozen=True)
@@ -61,6 +61,10 @@ class DockedPose:
     # per-atom score breakdown, attached only when params.per_atom_scores is on
     # (INDOCK per_atom_scores); None otherwise. Written into the mol2 by the writer.
     atom_scores: "AtomScoreComponents | None" = None
+    # SymDOCK's scaled ligand-ligand term, already included in ``total``. ``None``
+    # when the run had no symmetry operator, which is what tells the OUTDOCK and
+    # mol2 writers to use plain DOCK 3.8's layout.
+    lig_lig_vdw: float | None = None
 
 
 @dataclass(frozen=True)
@@ -70,8 +74,9 @@ class DockResult:
     matched: int           # number of orientations generated (OUTDOCK matched)
     numscored: int         # conformers scored (OUTDOCK nscored; chemscore.f:164)
     status: str            # 'ok', 'no_match', 'outside_grids', 'bump', 'skip_size',
-                           #   or 'intra-ligand clash' / 'strain' when every set was
-                           #   rejected by the load-time filters (dock_ligand gate)
+                           #   'symmetry_fail' (SymDOCK), or 'intra-ligand clash' /
+                           #   'strain' when every set was rejected by the load-time
+                           #   filters (dock_ligand gate)
     poses: list[DockedPose]  # ranked, best first (all saved; length <= number_save)
     dock_seconds: float = -1.0 # seconds spent in dock_ligand (matching + scoring + minimize)
 
@@ -100,7 +105,8 @@ class DockResult:
 
 
 def dock_ligand(lig: Ligand, dockfiles: Dockfiles, params: DockParams, *,
-                spheres: MatchingSpheres | None = None) -> DockResult:
+                spheres: MatchingSpheres | None = None,
+                symmetry: Symmetry | None = None) -> DockResult:
     """Match ``lig`` into the site, score every orientation, return ranked poses.
 
     The orientation search matches against ``spheres``; when omitted it uses
@@ -111,6 +117,21 @@ def dock_ligand(lig: Ligand, dockfiles: Dockfiles, params: DockParams, *,
         dock_ligand(lig, dockfiles, params)                  # bundled spheres
         dock_ligand(lig, dockfiles, params, spheres=other)   # override
 
+    ``symmetry`` works the same way for SymDOCK's affine operator: omitted, it uses
+    ``dockfiles.symmetry`` (loaded from ``affine_transformation.txt``); passed, it
+    overrides it, so a method-development script can dock one ligand under any
+    operator it likes without touching the dock files::
+
+        dock_ligand(lig, dockfiles, params, symmetry=Symmetry(rotation=R, translation=t))
+
+    With an operator in play, every set is also scored against its symmetry image
+    and rejected if it clashes with it (``params.sym_dist_thresh`` /
+    ``max_lig_lig_vdw``); each pose's ``lig_lig_vdw`` is that term, already in ``total``.
+    To dock the same dock files *without* it, drop it from them --
+    ``dataclasses.replace(dockfiles, symmetry=None)`` -- since ``symmetry=None`` here
+    means "whatever the dock files hold", and ``scale_lig_lig_vdw = 0`` would silence
+    the term but leave its two rejection filters on.
+
     The full DOCK 3.8 search: distance-matrix matching (:func:`run_matching`)
     generates rigid-body orientations, the fused njit orientation loop scores
     every conformer set and keeps the top ``params.number_save`` by Total, then
@@ -120,12 +141,13 @@ def dock_ligand(lig: Ligand, dockfiles: Dockfiles, params: DockParams, *,
     strain gates.
     """
     t0 = perf_counter()
-    result = _dock_ligand(lig, dockfiles, params, spheres=spheres)
+    result = _dock_ligand(lig, dockfiles, params, spheres=spheres, symmetry=symmetry)
     return replace(result, dock_seconds=perf_counter() - t0)  # (timed whatever the status)
 
 
 def _dock_ligand(lig: Ligand, dockfiles: Dockfiles, params: DockParams, *,
-                 spheres: MatchingSpheres | None = None) -> DockResult:
+                 spheres: MatchingSpheres | None = None,
+                 symmetry: Symmetry | None = None) -> DockResult:
     # start timing dock run
     t0 = perf_counter()
     
@@ -135,6 +157,16 @@ def _dock_ligand(lig: Ligand, dockfiles: Dockfiles, params: DockParams, *,
         raise ValueError(
             "no matching spheres to dock against: load them with "
             "load_dockfiles(...) or pass spheres=")
+
+    if symmetry is None:
+        symmetry = dockfiles.symmetry
+    if symmetry is None and params.sym_affine_file:
+        # INDOCK asks for SymDOCK but the dock files have no operator: scoring would
+        # silently fall back to plain DOCK 3.8, which is the one failure worth refusing.
+        raise ValueError(
+            f"INDOCK sets sym_affine_file {params.sym_affine_file!r}, but no "
+            f"affine_transformation.txt was loaded from the dock files. Put it there "
+            f"(pyDOCK finds dock files by DOCK's names), or pass symmetry= explicitly.")
 
     if lig.conf_coord is None:
         raise ValueError("ligand has no conformer hierarchy; read_db2 must parse "
@@ -183,8 +215,16 @@ def _dock_ligand(lig: Ligand, dockfiles: Dockfiles, params: DockParams, *,
         set_conf_kept, set_conf_len_kept = lig.set_conf, lig.set_conf_len
 
     # Dock!
-    (n_scored, n_saved, saw_outside, saw_bumped,
-     sv_total, sv_elec, sv_vdw, sv_polar, sv_apolar, sv_set, sv_match) = _dock_orient_loop(
+    # SymDOCK scratch: the kernel's gather + distance buffers, sized by the coordinate
+    # count (a safe upper bound for any set). Empty, with a zero operator, when off:
+    # the kernel never reads them, but Numba still has to type them.
+    use_sym = symmetry is not None
+    sym_rot = symmetry.rotation if use_sym else np.zeros((3, 3))
+    sym_trans = symmetry.translation if use_sym else np.zeros(3)
+    sym_scratch = np.empty((6, tables.coord_xyz.shape[0] if use_sym else 0))
+
+    (n_scored, n_saved, saw_outside, saw_bumped, saw_sym_fail,
+     sv_total, sv_elec, sv_vdw, sv_polar, sv_apolar, sv_sym, sv_set, sv_match) = _dock_orient_loop(
         n_orientations, lig_center_all, rec_center_all, rotation_all,
         tables.coord_xyz, conf_coord,
         set_conf_kept, set_conf_len_kept,
@@ -197,7 +237,10 @@ def _dock_ligand(lig: Ligand, dockfiles: Dockfiles, params: DockParams, *,
         solv.heavy_precomp, solv.hydrogen_precomp,
         solv.max_corner, int(solv.pts_per_angstrom),
         float(params.elec_scale), float(params.vdw_scale), float(params.desolv_scale),
-        float(params.bump_max), float(params.bump_rigid), int(params.number_save))
+        float(params.bump_max), float(params.bump_rigid), int(params.number_save),
+        use_sym, sym_rot, sym_trans,
+        float(params.sym_dist_thresh) ** 2, float(params.max_lig_lig_vdw),
+        float(params.scale_lig_lig_vdw), sym_scratch)
 
     if n_saved == 0:
         if orig_set_idx is not None and orig_set_idx.size == 0:
@@ -205,8 +248,18 @@ def _dock_ligand(lig: Ligand, dockfiles: Dockfiles, params: DockParams, *,
                       if params.check_clash and bool((lig.set_broken != 0).any())
                       else "strain")
         else:
-            status = "outside_grids" if saw_outside and not saw_bumped else (
-                "bump" if saw_bumped else "no_match")
+            # A molecule that saved nothing and failed the symmetry gate anywhere is
+            # reported as symmetry_fail. DOCK instead keeps one status per match,
+            # overwritten by each set-level rejection in set order, and reports the last
+            # match's (score_mol.f), so with max_lig_lig_vdw 0 it often ends on a
+            # strained set and prints "No viable poses" where this prints symmetry_fail.
+            # Reproducing that needs DOCK's per-set status bookkeeping, which pyDOCK's
+            # set pre-filter above erases -- and pyDOCK cannot emit "No viable poses" at
+            # all, with or without symmetry. This only ever labels a molecule that got no
+            # pose; saw_sym_fail is always 0 without an operator.
+            status = ("symmetry_fail" if saw_sym_fail else
+                      "outside_grids" if saw_outside and not saw_bumped else
+                      "bump" if saw_bumped else "no_match")
         return DockResult(lig.name, n_orientations, int(n_scored), status, [])
 
     # per-conf slices needed only to rebuild the <=number_save saved poses' coordinates
@@ -227,6 +280,7 @@ def _dock_ligand(lig: Ligand, dockfiles: Dockfiles, params: DockParams, *,
             polar_desolv=float(sv_polar[i]),
             apolar_desolv=float(sv_apolar[i]),
             total=float(sv_total[i]),
+            lig_lig_vdw=float(sv_sym[i]) if use_sym else None,
             total_strain=float(lig.set_total_strain[int(saved_set_idx[i])]),
             max_strain=float(lig.set_max_strain[int(saved_set_idx[i])]),
             xyz=_assemble_pose_xyz(int(saved_set_idx[i]), lig_center_all[int(sv_match[i])],
@@ -248,7 +302,7 @@ def _dock_ligand(lig: Ligand, dockfiles: Dockfiles, params: DockParams, *,
         from .minimize import minimize
         refined = [p if p.total > params.min_cut
                    else minimize(p, lig, dockfiles, params, seed=params.iseed,
-                                 tables=tables)
+                                 tables=tables, symmetry=symmetry)
                    for p in poses]
         refined.sort(key=lambda p: p.total)
         poses = [replace(p, rank=i + 1) for i, p in enumerate(refined)]
