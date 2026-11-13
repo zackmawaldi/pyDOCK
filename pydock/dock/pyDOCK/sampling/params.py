@@ -46,20 +46,6 @@ class DockParams:
     orient_kabsch: bool = False
 
     '''
-    match_full_sweep:
-    Where match_method 2 tests match_goal. False (the default) = the DOCK this package
-    ships and a classic dock64: leave the seed loops as soon as the goal is reached
-    (search.f90:319-327), so `matched` lands a few past match_goal. True = DOCK builds
-    from before that exit, the SymDOCK binary among them: the goal is only tested after
-    a complete sweep over every (ligand sphere, receptor sphere) seed pair, so a sweep
-    always finishes and `matched` overshoots by whatever it yields -- 1260, 4300, 5147
-    for match_goal 1000 on the SymDOCK reference case. Those extra orientations change
-    which pose scores best, so this has to match the binary being compared against.
-    Costs proportionally more time, which is why it is not the default.
-    '''
-    match_full_sweep: bool = False
-
-    '''
     minimize_sym:
     Whether the rigid-body minimizer's objective includes SymDOCK's ligand-ligand term.
 
@@ -153,7 +139,7 @@ class DockParams:
         section("matching", ["match_method", "distance_tol", "distance_step",
                              "distance_max", "match_goal", "timeout",
                              "min_nodes", "max_nodes", "chemical_matching",
-                             "orient_kabsch", "match_full_sweep"])
+                             "orient_kabsch"])
         section("gating", ["bump_max", "bump_rigid", "mol2_score_max"])
         section("filters", ["check_clash", "check_strain",
                             "total_strain", "max_strain"])
@@ -246,9 +232,6 @@ def read_indock(path: Path, verbose: bool = True) -> DockParams:
             elif key == "minimize_sym":
                 # pyDOCK extension; see DockParams.minimize_sym
                 values["minimize_sym"] = arg.lower() in ("yes", "true", "1")
-            elif key == "match_full_sweep":
-                # pyDOCK extension; see DockParams.match_full_sweep
-                values["match_full_sweep"] = arg.lower() in ("yes", "true", "1")
             elif key == "orient_kabsch":
                 # pyDOCK extension; see DockParams.orient_kabsch
                 values["orient_kabsch"] = arg.lower() in ("yes", "true", "1")

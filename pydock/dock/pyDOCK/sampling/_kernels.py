@@ -789,7 +789,7 @@ def _combine_matches(candidate_pairs, n_pairs, lig_xyz, rec_xyz, disl, disr, tol
 def _run_matching_kernel(lig_xyz, rec_xyz, disl, disr,
                          minnodes, maxnodes, cmatch,
                          dislim, disstep, dismax, matchgoal, match_method,
-                         lig_color, rec_color, colortable, cap, use_kabsch, full_sweep):
+                         lig_color, rec_color, colortable, cap, use_kabsch):
     """search.f:326-389: seed loop + adaptive tolerance. Returns arrays+nmatch."""
     L = lig_xyz.shape[0]
     R = rec_xyz.shape[0]
@@ -843,18 +843,11 @@ def _run_matching_kernel(lig_xyz, rec_xyz, disl, disr,
                     minnodes, maxnodes, coml, comr, rot, matched_lig_out, matched_rec_out,
                     nmatch, clique_nodes, dfs_cursor, hash_table, hash_mask,
                     matched_lig_scratch, matched_rec_scratch, rotation_scratch, center0_scratch, center1_scratch, corr_scratch, use_kabsch)
-                if nmatch >= goal and not full_sweep:
+                if nmatch >= goal:
                     break
-            if nmatch >= goal and not full_sweep:
+            if nmatch >= goal:
                 break
 
-        # `full_sweep` chooses where match_goal is tested. The DOCK this package ships
-        # (and a classic dock64) leaves the seed loops the moment the goal is reached
-        # (search.f90:319-327), landing a few matches past it. Builds from before that
-        # exit -- the SymDOCK binary among them -- only test the goal here, after a
-        # *complete* sweep over every (seed_lig, seed_rec) pair, so they overshoot by
-        # however much that sweep yields: goal 1000 -> 1260, 4300, 5147 on the SymDOCK
-        # reference case, and a different orientation ends up scoring best.
         if match_method == 1:
             keep_going = False
         elif match_method == 2:

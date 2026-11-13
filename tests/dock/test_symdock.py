@@ -2,7 +2,7 @@
 
 The public tests use the blastermaster test receptor with a made-up operator, since
 SymDOCK's own test case is not public. `test_reference_case` checks against a real
-dock64_affine run and is skipped unless PYDOCK_TEST_SYMDOCK names its directory.
+symdock run and is skipped unless PYDOCK_TEST_SYMDOCK names its directory.
 """
 import os
 from pathlib import Path
@@ -164,13 +164,12 @@ def test_indock_keywords(tmp_path):
                     "sym_dist_thresh   2.5\n"
                     "max_lig_lig_vdw   1.5\n"
                     "scale_lig_lig_vdw 0.5\n"
-                    "minimize_sym      yes\n"
-                    "match_full_sweep  yes\n")
+                    "minimize_sym      yes\n")
     params = read_indock(path, verbose=False)
     assert params.sym_affine_file == "../dockfiles/affine_transformation.txt"
     assert (params.sym_dist_thresh, params.max_lig_lig_vdw) == (2.5, 1.5)
     assert params.scale_lig_lig_vdw == 0.5
-    assert params.minimize_sym and params.match_full_sweep
+    assert params.minimize_sym
     assert params.unrecognized == []
 
 
@@ -237,24 +236,23 @@ def test_minimize_sym_keeps_the_term(grids, params):
     assert any(pose.lig_lig_vdw != 0.0 for pose in result.poses)
 
 
-# --- the reference dock64_affine run (not public) ----------------------------------
+# --- the reference symdock run (not public) ----------------------------------------
 
 REFERENCE = os.environ.get("PYDOCK_TEST_SYMDOCK")
 
 
 @pytest.mark.skipif(not REFERENCE, reason="PYDOCK_TEST_SYMDOCK does not name a SymDOCK run")
 def test_reference_case():
-    """Every pose of a real dock64_affine_v2 run, to rounding.
+    """Every pose of a real symdock run, to rounding.
 
     PYDOCK_TEST_SYMDOCK names a directory holding `dockfiles/` (with INDOCK and
     affine_transformation.txt), `ligands/` (the db2 files, as DOCK read them, in order)
-    and `OUTDOCK` (the run to reproduce).
+    and `OUTDOCK` (the run to reproduce). The binary must be one whose search.f leaves
+    the seed loops at match_goal, as DOCK 3.8's search.f90 does -- see 17-symdock.md.
     """
     case = Path(REFERENCE)
     grids = load_dockfiles(case / "dockfiles", verbose=False)
     params = read_indock(case / "dockfiles" / "INDOCK", verbose=False)
-    # the reference binary predates search.f90's early exit from the seed sweep
-    params.match_full_sweep = True
     assert grids.symmetry is not None
     assert not params.minimize, "the reference run must be unminimized (the simplex is random)"
 

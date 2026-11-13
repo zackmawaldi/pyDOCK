@@ -84,7 +84,6 @@ There is no Coulomb, desolvation or internal term between copies.
 | `max_lig_lig_vdw` | 0.0 | ceiling on the unscaled term |
 | `scale_lig_lig_vdw` | 1.0 | weight in Total |
 | `minimize_sym` | no | **pyDOCK extension**; see below |
-| `match_full_sweep` | no | **pyDOCK extension**; see below |
 
 The symdock fork gives the first four no defaults at all — `setdef.f` has no entry, so an INDOCK
 that omits one gets whatever an uninitialized `real` held. pyDOCK uses the paper's values, which
@@ -162,50 +161,81 @@ kernel they evaluate every pair even for a rejected pose and return
 `SymmetryTerm(energy, min_distance_sq, rejected)`, so you can tell which filter rejected it.
 They are O(N²) in memory: one pose at a time, not screening.
 
-## `match_full_sweep`
-
-Not part of SymDOCK, but needed to reproduce its binary.
-
-`match_method 2` grows the distance tolerance until `match_goal` orientations exist. The DOCK
-this package ships, and a classic dock64, leave the seed loops the moment the goal is reached
-(`search.f90:319-327`), landing a few matches past it. Builds from before that exit — the SymDOCK
-binary among them — only test the goal after a *complete* sweep over every (ligand sphere,
-receptor sphere) seed pair, so a sweep always finishes and `matched` overshoots by whatever it
-yields: for `match_goal 1000`, 1260, 4300 and 5147 on the reference case against ~1000 otherwise.
-Those extra orientations change which pose scores best, so this has to match the binary being
-compared against. It costs proportionally more time, which is why the default is DOCK-as-shipped.
-
 ## Parity
 
 `tests/dock/test_symdock.py::test_reference_case`, skipped unless `PYDOCK_TEST_SYMDOCK` names a
-directory with `dockfiles/`, `ligands/` and `OUTDOCK` from a `dock64_affine_v2` run (the lab's
-reference case is not public). Against it, unminimized, with `match_full_sweep`:
+directory with `dockfiles/`, `ligands/` and `OUTDOCK` from a symdock run (the lab's reference
+case is not public). Against it, unminimized:
 
-- **all 30 scored poses**: the same winning orientation and conformer set, and the same `matched`
+- **all 25 scored poses**: the same winning orientation and conformer set, and the same `matched`
   and `numscored` counters, exactly;
 - every component, `l-l_vdW` included, within **0.008 kcal/mol** at OUTDOCK's two decimals;
-- at the mol2's full precision, within **3.6e-3 kcal/mol** on Total and **8e-4** on `l-l_vdW`.
+- at the mol2's full precision, within **3.4e-3 kcal/mol** on Total and **5e-4** on `l-l_vdW`.
 
 That residue is the expected f32/f64 gap: `check_set_sym.f` runs entirely in `real`, while pyDOCK
 scores in double throughout.
 
+The fork needed one fix first. Its `src/search.f` runs the seed loops to completion even after
+`match_goal` is reached, so `match_method 2` returns far more orientations than asked for — 1260,
+4300 and 5147 against a goal of 1000 — and a different pose wins. DOCK 3.8's own `search.f90`
+leaves both loops as soon as the goal is met, and restoring those two checks in `search.f` is the
+whole fix:
+
+```fortran
+                call fullmatch(..., hash, hashcount)
+
+                if (match%nmatch .ge. options0%matchgoal) then   ! added
+                  exit                                           ! added
+                endif                                            ! added
+
+              enddo
+              if (match%nmatch .ge. options0%matchgoal) then     ! added
+                exit                                             ! added
+              endif                                              ! added
+            enddo
+```
+
+The OUTDOCK compared against here is from a build carrying that. An *unpatched* rebuild of the
+same source reproduces the lab's original run row for row (two components differ by 0.01, the
+compiler's rounding), so those six lines are the only thing between the two runs.
+
 ## Cost
 
-Over the reference case's 43 hierarchies (~46 atoms each, `match_full_sweep`, one core):
+Over the reference case's 43 hierarchies (~46 atoms each, one core):
 
 | | ms / hierarchy |
 | --- | ---: |
-| plain DOCK 3.8 (operator removed) | 35.4 |
-| SymDOCK, `max_lig_lig_vdw 0` | 36.2 |
-| SymDOCK, no energy ceiling | 36.2 |
-| the reference `dock64_affine_v2` | 1694 |
+| plain DOCK 3.8 (operator removed) | 23.2 |
+| SymDOCK, `max_lig_lig_vdw 0` | 22.9 |
+| SymDOCK, no energy ceiling | 22.9 |
+| the patched symdock binary | 311 |
 
-**1.02x**, not the paper's 2-3x over DOCK 3.8, and ~47x faster than the reference binary. Two
-reasons. The clash filter short-circuits the moment a row of the N^2 loop contains a pair inside
-`sym_dist_thresh`, and for a real operator most (match, set) pairs clash in the first row — so
-the full N^2 is only ever paid by a set that survives. And a set only reaches the filter at all
-once every one of its conformers has passed the grid gate, which most do not. The term is
-genuinely cheap here; a system where poses rarely clash with their mate would pay more.
+**Free, to within the noise** — not the paper's 2-3x over DOCK 3.8 — and ~13x faster than the
+Fortran. Almost all of that 13x is the symmetry term alone: a gprof build of the fork spends
+**81% of its run inside `set_fails_symmetry_op`**, and stock dock64 does the same 43 hierarchies,
+with the same `matched` and `numscored`, in 2.1 s against symdock's 13.4 s. Strip the term out of
+both and the Fortran is only ~2.6x slower than pyDOCK, which is this package's usual margin.
+
+The term is cheap here because of **where the check sits**, not how fast the loop is.
+`score_sets.f:296-313` runs it on every set of every match that is neither broken nor strained,
+*before* any of that set's conformers are scored on the grids. pyDOCK runs it last, on the sets
+whose conformers have all already passed the grid and bump gates — both are conjuncts of "this
+set can be saved", so no pose, score or tie changes, but almost nothing reaches the N^2:
+
+| per match | symmetry evaluations |
+| --- | ---: |
+| the fork (`set_fails_symmetry_op`) | 39.0 |
+| pyDOCK (`_sym_vdw_set`) | **0.42** |
+
+1,701,686 calls against 18,457, over the same 43,604 matches — **92x**. For most matches no set
+qualifies at all, so pyDOCK never enters the loop.
+
+What does run is also shorter than the full N^2. With ~46 atoms a set is 2,077 ordered pairs, and
+the clash short-circuit ends the average call after 13 rows — 603 distance pairs, 29%. It is not
+the first row: a real operator puts the mate close, so a clash is common but rarely immediate.
+And what the term still costs it roughly wins back, since a set it rejects is a set whose
+conformers nothing else has to score. A system whose poses rarely clash with their mate would pay
+the other 71%.
 
 ## Deviations
 
@@ -219,7 +249,7 @@ genuinely cheap here; a system where poses rarely clash with their mate would pa
    symmetry gate anywhere. DOCK keeps one status per match, overwritten by each set-level
    rejection in set order, and reports the last match's — so with `max_lig_lig_vdw 0` it usually
    ends on a strained set and prints `No viable poses` where pyDOCK prints `symmetry_fail`. On
-   the reference case that is 12 of 43 molecules, all of them molecules that produced no pose;
+   the reference case that is 17 of 43 molecules, all of them molecules that produced no pose;
    every scored row agrees. Reproducing it needs DOCK's per-set status bookkeeping, which
    pyDOCK's set pre-filter erases — and pyDOCK cannot emit `No viable poses` at all, with or
    without symmetry, which is a pre-existing gap and not SymDOCK's.
