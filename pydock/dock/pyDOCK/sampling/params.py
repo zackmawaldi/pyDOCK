@@ -63,6 +63,23 @@ class DockParams:
     since only the former carries the lig-lig term. That is faithful, not a bug.
     '''
 
+    '''
+    sym_write_pair:
+    What a mol2 entry holds: the docked molecule alone, or the stacked pair.
+
+    sym_write_pair=False -> one copy per entry, as DOCK and the symdock fork both write.
+                            Default.
+    sym_write_pair=True  -> each entry's TRIPOS block carries the molecule *and* the
+                            symmetry mate the operator makes from it, as one MOLECULE
+                            record of 2N atoms: substructure 1 'LIG1' is the docked copy,
+                            substructure 2 'LIG2' the mate. The interface is what SymDOCK
+                            scores, so this is what you want to look at.
+
+    Output only -- scores, ranking and the OUTDOCK line are untouched, and the header's
+    coordinates (OXS) and per-atom scores still describe the one docked copy. A reader
+    that takes an entry's atom count as the ligand's will see twice as many.
+    '''
+
     # gating / bumps
     bump_max: float = 10.0             # per-flexible-group vdw bump cutoff (INDOCK bump_maximum) (Fortran: bmpvdw)
     bump_rigid: float = 10.0           # rigid-fragment vdw bump cutoff (INDOCK bump_rigid) (Fortran: bmpvdwrigid)
@@ -113,6 +130,7 @@ class DockParams:
                                        #   this to notice an INDOCK that asks for SymDOCK when
                                        #   the dock files have no affine_transformation.txt
     minimize_sym: bool = False         # pyDOCK extension; see the note below
+    sym_write_pair: bool = False       # pyDOCK extension; see the note below
     
     
     # unrecognized keywords from the INDOCK file (for logging / debugging)
@@ -152,7 +170,7 @@ class DockParams:
                              "sim_converge_tol", "min_cut", "iseed"])
         section("symmetry (SymDOCK)", ["sym_affine_file", "sym_dist_thresh",
                                        "max_lig_lig_vdw", "scale_lig_lig_vdw",
-                                       "minimize_sym"])
+                                       "minimize_sym", "sym_write_pair"])
         section("unrecognised/unimplemented keywords in INDOCK", ["unrecognized"])
         return "\n".join(lines)
 
@@ -232,6 +250,9 @@ def read_indock(path: Path, verbose: bool = True) -> DockParams:
             elif key == "minimize_sym":
                 # pyDOCK extension; see DockParams.minimize_sym
                 values["minimize_sym"] = arg.lower() in ("yes", "true", "1")
+            elif key == "sym_write_pair":
+                # pyDOCK extension; see DockParams.sym_write_pair
+                values["sym_write_pair"] = arg.lower() in ("yes", "true", "1")
             elif key == "orient_kabsch":
                 # pyDOCK extension; see DockParams.orient_kabsch
                 values["orient_kabsch"] = arg.lower() in ("yes", "true", "1")

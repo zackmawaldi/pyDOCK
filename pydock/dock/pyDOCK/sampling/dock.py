@@ -160,11 +160,14 @@ def _dock_ligand(lig: Ligand, dockfiles: Dockfiles, params: DockParams, *,
 
     if symmetry is None:
         symmetry = dockfiles.symmetry
-    if symmetry is None and params.sym_affine_file:
+    if symmetry is None and (params.sym_affine_file or params.sym_write_pair):
         # INDOCK asks for SymDOCK but the dock files have no operator: scoring would
-        # silently fall back to plain DOCK 3.8, which is the one failure worth refusing.
+        # silently fall back to plain DOCK 3.8 (and sym_write_pair to writing monomers),
+        # which is the one failure worth refusing.
+        asked = "sym_affine_file " + repr(params.sym_affine_file) if params.sym_affine_file \
+            else "sym_write_pair yes"
         raise ValueError(
-            f"INDOCK sets sym_affine_file {params.sym_affine_file!r}, but no "
+            f"INDOCK sets {asked}, but no "
             f"affine_transformation.txt was loaded from the dock files. Put it there "
             f"(pyDOCK finds dock files by DOCK's names), or pass symmetry= explicitly.")
 

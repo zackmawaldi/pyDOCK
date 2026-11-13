@@ -158,18 +158,25 @@ def test_indock_without_operator_is_refused(grids, params, tmp_path):
         dock_ligand(ligands()[0], grids, params)
 
 
+def test_write_pair_without_operator_is_refused(grids, params):
+    """Same for sym_write_pair: it would quietly write monomers."""
+    with pytest.raises(ValueError, match="sym_write_pair"):
+        dock_ligand(ligands()[0], grids, replace_params(params, sym_write_pair=True))
+
+
 def test_indock_keywords(tmp_path):
     path = tmp_path / "INDOCK"
     path.write_text("sym_affine_file   ../dockfiles/affine_transformation.txt\n"
                     "sym_dist_thresh   2.5\n"
                     "max_lig_lig_vdw   1.5\n"
                     "scale_lig_lig_vdw 0.5\n"
-                    "minimize_sym      yes\n")
+                    "minimize_sym      yes\n"
+                    "sym_write_pair    yes\n")
     params = read_indock(path, verbose=False)
     assert params.sym_affine_file == "../dockfiles/affine_transformation.txt"
     assert (params.sym_dist_thresh, params.max_lig_lig_vdw) == (2.5, 1.5)
     assert params.scale_lig_lig_vdw == 0.5
-    assert params.minimize_sym
+    assert params.minimize_sym and params.sym_write_pair
     assert params.unrecognized == []
 
 
@@ -207,6 +214,40 @@ def test_mol2_carries_the_term(grids, params):
     assert text.index("Receptor Hydrophobic") < text.index("Lig-Lig vdW") < text.index("Total Energy")
     # plain docking writes DOCK 3.8's block
     assert "Lig-Lig vdW" not in format_poses_mol2(dock_ligand(lig, grids, params), lig)
+
+
+def test_mol2_can_write_the_stacked_pair(grids, params):
+    """sym_write_pair: one MOLECULE record holding the molecule and its mate."""
+    from dataclasses import replace
+    from pydock.dock import format_poses_mol2
+    sym_op = Symmetry(rotation=np.eye(3), translation=np.array([6.0, 0.0, 0.0]))
+    lig = ligands()[0]
+    result = dock_ligand(lig, grids, replace_params(params, max_lig_lig_vdw=1e10), symmetry=sym_op)
+    result = replace(result, poses=result.poses[:1])
+    mono = format_poses_mol2(result, lig)
+    pair = format_poses_mol2(result, lig, symmetry=sym_op)
+
+    # the ########## header describes the docked copy either way; only TRIPOS grows
+    assert mono.split("@<TRIPOS>MOLECULE")[0] == pair.split("@<TRIPOS>MOLECULE")[0]
+    n_atoms, n_bonds = len(lig.atom_name), len(lig.bond_start)
+    counts = pair.split("@<TRIPOS>MOLECULE")[1].splitlines()[2].split()
+    assert (int(counts[0]), int(counts[1])) == (2 * n_atoms, 2 * n_bonds)
+
+    rows = pair.splitlines()
+    atoms = rows[rows.index("@<TRIPOS>ATOM") + 1:rows.index("@<TRIPOS>BOND")]
+    bonds = rows[rows.index("@<TRIPOS>BOND") + 1:]
+    assert len(atoms) == 2 * n_atoms and len(bonds) == 2 * n_bonds
+    assert [int(a.split()[0]) for a in atoms] == list(range(1, 2 * n_atoms + 1))
+    assert [int(b.split()[0]) for b in bonds] == list(range(1, 2 * n_bonds + 1))
+
+    # second copy: the operator's image, in its own substructure, bonded like the first
+    xyz = np.array([[float(v) for v in a.split()[2:5]] for a in atoms])
+    assert xyz[:n_atoms] == pytest.approx(result.poses[0].xyz, abs=5e-5)
+    assert xyz[n_atoms:] == pytest.approx(sym_op.apply(result.poses[0].xyz), abs=5e-5)
+    assert {tuple(a.split()[6:8]) for a in atoms[:n_atoms]} == {("1", "LIG1")}
+    assert {tuple(a.split()[6:8]) for a in atoms[n_atoms:]} == {("2", "LIG2")}
+    first, second = bonds[0].split()[1:3], bonds[n_bonds].split()[1:3]
+    assert [int(v) + n_atoms for v in first] == [int(v) for v in second]
 
 
 # --- minimization ------------------------------------------------------------------

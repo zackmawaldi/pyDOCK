@@ -188,13 +188,17 @@ def _fmt_xyz(row) -> str:
 
 
 def _atom_line(num: int, name: str, x: float, y: float, z: float,
-               atype: str, charge: float) -> str:
-    """One TRIPOS ATOM row in mol2write.f's fixed-column format (MOL2ATOM)."""
+               atype: str, charge: float, subst: int = 1) -> str:
+    """One TRIPOS ATOM row in mol2write.f's fixed-column format (MOL2ATOM).
+
+    ``subst`` is the substructure DOCK hardcodes to 1/``LIG1``; SymDOCK's symmetry
+    mate is written as 2/``LIG2`` so a viewer can pick the two copies apart.
+    """
     # MOL2ATOM: 1x,i6,1x,a4,4x,3(f10.4[,1x]),1x,a5,1x,i6,2x,a4,2x,f7.4
     return (
         " " + f"{num:6d}" + " " + _char_field(name, _LEN_ATOM_NAME, 4) + "    "
         + f"{x:10.4f}" + " " + f"{y:10.4f}" + " " + f"{z:10.4f}" + " "
-        + _char_field(atype, _LEN_ATOM_TYPE, 5) + " " + f"{1:6d}" + "  " + "LIG1"
+        + _char_field(atype, _LEN_ATOM_TYPE, 5) + " " + f"{subst:6d}" + "  " + f"LIG{subst}"
         + "  " + f"{charge:7.4f}"
     ).rstrip(" ")
 
@@ -244,8 +248,15 @@ def _atom_score_lines(atom_scores: "AtomScoreComponents", lig: "Ligand") -> list
 
 
 def _pose_block(pose: "DockedPose", lig: "Ligand", number: int,
-                ligand_source_file: str, cloud: int, flexreccode: str) -> list[str]:
-    """The lines for one saved pose (mol2write.f, non-minimizer branch)."""
+                ligand_source_file: str, cloud: int, flexreccode: str,
+                symmetry=None) -> list[str]:
+    """The lines for one saved pose (mol2write.f, non-minimizer branch).
+
+    With ``symmetry`` (INDOCK ``sym_write_pair``), the TRIPOS block holds the stacked
+    pair instead of the one molecule: the docked copy as substructure 1, then the
+    mate ``symmetry`` makes from it as substructure 2, with its bonds renumbered. The
+    ``##########`` header is untouched -- it describes the docked copy, as it always has.
+    """
     charge = float(lig.total_charge) if lig.total_charge is not None else 0.0
     out: list[str] = [
         _comment("Name", _char_field(lig.name, _LEN_REFCOD, 20)),
@@ -299,30 +310,37 @@ def _pose_block(pose: "DockedPose", lig: "Ligand", number: int,
     # TRIPOS block. MOL2C = a17,1x,a9 ; MOL2I5 = 5 x (i5[,1x]).
     n_atoms = len(lig.atom_name)
     n_bonds = 0 if lig.bond_start is None else len(lig.bond_start)
+    # one copy, or the stacked pair: the mate's atoms follow the ligand's, numbered on
+    # from it, so the counts line and the bond rows just scale.
+    copies = 2 if symmetry is not None else 1
     out += [
         "",
         "@<TRIPOS>MOLECULE",
         (_char_field(lig.name, _LEN_REFCOD, 17) + " "
          + _char_field(lig.protonation or "", _LEN_PROTCOD, 9)).rstrip(" "),
-        f"{n_atoms:5d} {n_bonds:5d} {int(charge):5d} {0:5d} {0:5d}",
+        f"{copies * n_atoms:5d} {copies * n_bonds:5d} {int(charge):5d} {0:5d} {0:5d}",
         "", "", "",
         "@<TRIPOS>ATOM",
     ]
-    for i in range(n_atoms):
-        x, y, z = pose.xyz[i]
-        out.append(_atom_line(i + 1, str(lig.atom_name[i]), x, y, z,
-                              str(lig.sybyl[i]), float(lig.charge[i])))
+    xyz = pose.xyz if symmetry is None else np.vstack((pose.xyz, symmetry.apply(pose.xyz)))
+    for c in range(copies):
+        for i in range(n_atoms):
+            x, y, z = xyz[c * n_atoms + i]
+            out.append(_atom_line(c * n_atoms + i + 1, str(lig.atom_name[i]), x, y, z,
+                                  str(lig.sybyl[i]), float(lig.charge[i]), subst=c + 1))
     out.append("@<TRIPOS>BOND")
-    for j in range(n_bonds):
-        out.append(_bond_line(j + 1, int(lig.bond_start[j]),
-                              int(lig.bond_end[j]), str(lig.bond_type[j])))
+    for c in range(copies):
+        for j in range(n_bonds):
+            out.append(_bond_line(c * n_bonds + j + 1,
+                                  c * n_atoms + int(lig.bond_start[j]),
+                                  c * n_atoms + int(lig.bond_end[j]), str(lig.bond_type[j])))
     return out
 
 
 def format_poses_mol2(result: "DockResult", lig: "Ligand", *,
                       number: int = 1, ligand_source_file: str = "",
                       cloud: int = 1, flexreccode: str = "1",
-                      score_max: float | None = None) -> str:
+                      score_max: float | None = None, symmetry=None) -> str:
     """The saved poses of ``result`` as text in DOCK's mol2 format (see :func:`write_poses_mol2`).
 
     Use it to append many ligands' poses to one open file, e.g. in a screen.
@@ -332,14 +350,14 @@ def format_poses_mol2(result: "DockResult", lig: "Ligand", *,
         if score_max is not None and not pose.total < score_max:
             continue
         lines += _pose_block(pose, lig, number, ligand_source_file, cloud,
-                             flexreccode)
+                             flexreccode, symmetry)
     return "\n".join(lines) + ("\n" if lines else "")
 
 
 def write_poses_mol2(path, result: "DockResult", lig: "Ligand", *,
                      number: int = 1, ligand_source_file: str = "",
                      cloud: int = 1, flexreccode: str = "1",
-                     score_max: float | None = None) -> None:
+                     score_max: float | None = None, symmetry=None) -> None:
     """Write the saved poses of ``result`` to ``path`` in DOCK's mol2 format.
 
     ``result`` is a :class:`~pyDOCK.sampling.dock.DockResult` from ``dock_ligand``
@@ -360,10 +378,16 @@ def write_poses_mol2(path, result: "DockResult", lig: "Ligand", *,
     is written. Because poses are ranked by Total, the kept poses are always the
     top-``k`` prefix, so their ``Rank`` fields stay consecutive from 1.
 
+    ``symmetry`` (a :class:`~pyDOCK.grids.symmetry.Symmetry`, INDOCK ``sym_write_pair``)
+    writes each entry as the stacked pair -- the docked molecule as substructure ``LIG1``
+    and the mate the operator makes as ``LIG2``, in one MOLECULE record of 2N atoms --
+    instead of the molecule alone. Scores and ranking are unaffected.
+
     If ``path`` ends in ``.gz`` the file is gzip-compressed (as DOCK writes it).
     """
     text = format_poses_mol2(result, lig, number=number, ligand_source_file=ligand_source_file,
-                             cloud=cloud, flexreccode=flexreccode, score_max=score_max)
+                             cloud=cloud, flexreccode=flexreccode, score_max=score_max,
+                             symmetry=symmetry)
 
     path = Path(path)
     if path.suffix == ".gz":

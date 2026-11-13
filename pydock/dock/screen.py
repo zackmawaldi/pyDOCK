@@ -245,7 +245,8 @@ def _dock_with_pydock(dockfiles, params, db2_files, poses=True):
             if poses:
                 written = replace(result, poses=result.poses[: params.number_write])  # (as DOCK writes)
                 mol2.append(format_poses_mol2(written, lig, number=number, ligand_source_file=str(path),
-                                              score_max=params.mol2_score_max))
+                                              score_max=params.mol2_score_max,
+                                              symmetry=dockfiles.symmetry if params.sym_write_pair else None))
     return rows, "".join(mol2)
 
 

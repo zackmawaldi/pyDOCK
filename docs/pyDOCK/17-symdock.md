@@ -84,6 +84,7 @@ There is no Coulomb, desolvation or internal term between copies.
 | `max_lig_lig_vdw` | 0.0 | ceiling on the unscaled term |
 | `scale_lig_lig_vdw` | 1.0 | weight in Total |
 | `minimize_sym` | no | **pyDOCK extension**; see below |
+| `sym_write_pair` | no | **pyDOCK extension**; write the pair, not the monomer, to mol2 |
 
 The symdock fork gives the first four no defaults at all — `setdef.f` has no entry, so an INDOCK
 that omits one gets whatever an uninitialized `real` held. pyDOCK uses the paper's values, which
@@ -152,6 +153,15 @@ comparable, since only the former carries the term.
   reference OUTDOCK.
 - **mol2** gains a `Lig-Lig vdW` line between `Receptor Hydrophobic` and `Total Energy`. Unlike
   OUTDOCK this is a new line — `Gist` stays.
+- **mol2, `sym_write_pair yes`** writes each entry as the **stacked pair** rather than the one
+  molecule: one MOLECULE record of 2N atoms and 2M bonds, the docked copy as substructure
+  1/`LIG1` and the mate the operator makes as 2/`LIG2`, the mate's bonds renumbered onto its own
+  atoms. The interface is what SymDOCK scores, so this is usually what you want to look at; a
+  viewer reads it as one object of two fragments. The `##########` header is untouched — the
+  scores, `OXS` coordinates and per-atom breakdown all still describe the docked copy, and
+  nothing about scoring, ranking or OUTDOCK changes. Off by default, since DOCK and the fork
+  both write monomers. One caveat: a reader that takes an entry's atom count as the ligand's
+  (`iter_poses` among them) will see twice as many.
 - **scores.csv.gz** always has a `lig_lig_vdw` column, empty when there was no operator.
 
 ## Granular API
