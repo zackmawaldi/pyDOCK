@@ -106,10 +106,36 @@ minimized pose is refined against the protein grids alone and reports `l-l_vdW =
 Total without it. pyDOCK does the same by default, and `minimize_sym yes` instead recomputes the
 term at every simplex evaluation and minimizes it along with the grid score.
 
-It has to be recomputed every evaluation. The operator is fixed in the receptor frame while the
-6-DOF delta moves the molecule inside it, so `R·(M·x) + t ≠ M·(R·x + t)`: the molecule and its
-image do not move together and there is nothing to carry over. That costs roughly 6-7× per
-evaluation (an N² atom-pair loop against ~N grid lookups), which is why it is opt-in.
+It has to be recomputed every evaluation, and the reason is worth spelling out, because the
+intuition that a rigid-body move cannot change a rigid dimer is wrong here. The operator is fixed
+in the *receptor* frame — a fixed map of space, not a rigid link attached to the ligand. The mate
+is rebuilt from wherever the molecule now is, so the two do not move together: a move `M` leaves
+the interface alone only if it commutes with `S: x ↦ R·x + t`.
+
+For a translation `d`, `S(x + d) - (S(x) + d) = (R - I)d`, which for a 2-fold operator is
+`-2 d⊥`: translating the molecule 0.3 Å across the axis translates its mate 0.3 Å the *other*
+way, and the two close by 0.6 Å. For a rotation `Q` about a line through `q`, the commutator is
+`(R - I)(I - Q)(q - p)` for any point `p` on the symmetry axis — zero only when the rotation axis
+*is* that line. So of the simplex's six degrees of freedom only two leave `l-l_vdW` fixed
+(translation along the axis, rotation about the axis line); the other four move the monomers
+against each other, and that is what `minimize_sym` optimizes. On the reference case the ligand
+centroid sits ~2.6 Å off the axis, so its own rotations are firmly in the non-commuting four:
+
+| perturbation of a docked pose | `l-l_vdW` |
+| --- | ---: |
+| none | −13.355 |
+| translate 0.3 Å **along** the axis | −13.355 |
+| rotate 5° about the **axis line** | −13.356 |
+| rotate 5° about the axis **direction, through the centroid** | −16.232 |
+| rotate 5° about a **perpendicular** direction | −13.562 |
+| translate 0.3 Å **across** the axis | **+44.572** |
+
+(The 0.001 on the third row is the operator not being a true isometry — `det R = 1.002` — which is
+also why it must be applied raw.) In practice `minimize_sym` moves a pose 0.1-0.3 Å and rotates
+it 4-7°, and `l-l_vdW` improves by 2-6 kcal/mol.
+
+Recomputing costs roughly 6-7× per evaluation (an N² atom-pair loop against ~N grid lookups),
+which is why it is opt-in.
 
 Two consequences worth knowing. The clash filter becomes a hard wall in a gradient-free simplex —
 the same `_BIG_ENERGY` wall bumps already use, and vertex 0 is always finite because the pose was
