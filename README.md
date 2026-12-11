@@ -1,4 +1,3 @@
-# pyDOCK
 ![pydock_logo](./media/pyDOCK_logo.png)
 pyDOCK is a Python port of UCSF DOCK (currently 3.8) bundled into an all-inclusive package. It is runnable from the command line or Python. pyDOCK includes receptor grid preparation (`blastermaster`, `DockOpt`), sourcing 3D ligands from ZINC22 or building from 2D SMILES (`MolSanitizer`), and docking with `pyDOCK` (DOCK 3.8 in Python/Numba) or the original Fortran DOCK executable.
 
