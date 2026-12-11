@@ -4,12 +4,12 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "ucsf-dock"
-version = "0.1.0"
+version = "1.0.0"
 description = "UCSF DOCK 3.8 from Python: docking (numba or Fortran), receptor preparation (blastermaster, DockOpt) and ZINC streaming"
 readme = "README.md"
 requires-python = ">=3.11.4"
 license = "BSD-3-Clause"
-license-files = ["LICENSE", "LICENSE-THIRD-PARTY", "NOTICE"]
+license-files = ["LICENSE", "LICENSE-THIRD-PARTY"]
 authors = [{ name = "Shoichet Lab, UCSF" }]
 classifiers = [
     "Programming Language :: Python :: 3",

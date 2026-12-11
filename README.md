@@ -246,5 +246,4 @@ Platform wheels are built, tested, and published on GitHub releases via `.github
 
 ## License
 
-BSD-3-Clause (`LICENSE`). Bundled third-party binaries (`reduce`, `dms`, `CORE-MATH`, `QNIFFT`) are governed by their respective licenses (`LICENSE-THIRD-PARTY`; see `NOTICE` for attributions). `MolSanitizer` (Apache-2.0) is an external dependency, installed with `ucsf-dock`.
-
+UCSF DOCK 3, UCSF DOCK 6, and this package are licensed under BSD-3-Clause (`LICENSE`). Bundled third-party binaries (`reduce`, `dms`, `CORE-MATH`, `QNIFFT`) are governed by their respective licenses that you are responsible for reviewing and determining whether your use, modification, or redistribution of this package and the programs it contains complies with all of the licenses (`LICENSE-THIRD-PARTY`). `MolSanitizer` (Apache-2.0) is an external dependency, installed with `ucsf-dock`.

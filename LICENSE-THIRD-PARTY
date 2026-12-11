@@ -1,6 +1,22 @@
 Licenses of the third-party programs in ucsf-dock (sources in native/; built into the
 programs in pydock/bin/). DOCK and the rest of ucsf-dock: see LICENSE.
 
+This package bundles third-party programs (reduce, dms, QNIFFT, and others) that are
+distributed under their own licenses. Some of these terms
+restrict how the programs may be used or redistributed. In particular, QNIFFT is
+provided by its author for academic research use, and reduce requires that modified
+versions be made available free of charge.
+
+You are responsible for reviewing these licenses and determining whether your use,
+modification, or redistribution of this package and the programs it contains complies
+with them. Nothing in this repository grants you any rights to third-party software beyond
+those given by its own license.
+
+This software is provided "as is", without warranty of any kind, express or implied.
+In no event shall the authors or contributors be liable for any claim, damages, or
+other liability arising from the use of this software or the bundled third-party
+programs.
+
 ==============================================================================
 reduce (native/reduce), Richardson Lab: pydock/bin/reduce
 ==============================================================================
