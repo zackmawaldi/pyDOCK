@@ -5,6 +5,7 @@
     pydock ligand build             pydock.ligand.build
     pydock zinc query|download      pydock.zinc.query, pydock.util.streaming.download_many
     pydock dock                     pydock.dock.run
+    pydock score                    pydock.dock.score_mol2
 """
 import argparse
 import logging
@@ -18,6 +19,7 @@ examples:
   pydock zinc query --hac 17 25 --logp -1 3.5 --charge 0 --in-stock -o bundles.txt
   pydock dock bm/dockfiles bundles.txt -o output/                   # download, dock, delete
   pydock dock bm/dockfiles ligands/ --engine fortran                # local db2 files, Fortran DOCK
+  pydock score bm/dockfiles pose.mol2                               # score a pose as it is placed
 """
 
 
@@ -38,8 +40,7 @@ def main(argv=None) -> int:
         logging.error("Interrupted (rerun the same command to resume).")
         return 130
     except ImportError as e:
-        logging.error(f"{e}\n  dockopt needs its extra dependencies: pip install \"ucsf-dock[dockopt]\""
-                      if args.command == "dockopt" else str(e), exc_info=args.verbose)
+        logging.error(str(e), exc_info=args.verbose)
         return 1
     except Exception as e:
         logging.error(f"{type(e).__name__}: {e}", exc_info=args.verbose)
@@ -81,7 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
     # --- dockopt ---
     do = commands.add_parser("dockopt", help="optimize dock files with known actives and decoys",
                              description="Find the dock files and INDOCK parameters that best separate "
-                                         "actives from decoys. Needs: pip install \"ucsf-dock[dockopt]\".")
+                                         "actives from decoys.")
     do_commands = do.add_subparsers(dest="action", required=True, metavar="ACTION")
     new = do_commands.add_parser("new", help="set up a job directory (then edit its dockopt_config.yaml)")
     new.add_argument("job_dir", nargs="?", default="dockopt_job")
@@ -120,8 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # --- ligand ---
     lig = commands.add_parser("ligand", help="build ligands' db2 files from SMILES",
-                              description="Build ligands' db2 files from SMILES with MolSanitizer. "
-                                          "Needs: pip install \"ucsf-dock[ligand]\".")
+                              description="Build ligands' db2 files from SMILES with MolSanitizer.")
     lig_commands = lig.add_subparsers(dest="action", required=True, metavar="ACTION")
     b = lig_commands.add_parser("build", help="build SMILES into a db2 (or sdf, mol2) file",
                                 description="Build SMILES into one db2 file: every protomer and tautomer at "
@@ -197,6 +197,23 @@ def build_parser() -> argparse.ArgumentParser:
     dock.add_argument("--download-threads", type=int, default=4)
     dock.add_argument("--retries", type=int, default=8)
     dock.set_defaults(func=_dock)
+
+    # --- score ---
+    score = commands.add_parser(
+        "score", help="score poses already placed in a mol2 (no docking)",
+        description="Score the poses in a mol2 with DOCK's energy function, exactly as they are "
+                    "placed: no matching, no conformer search, no minimization. DOCK scores atoms, "
+                    "so each atom's vdW type, charge and desolvation are needed: they come from "
+                    "DB2, or, without one, from a db2 built from the mol2's own structure with "
+                    "MolSanitizer (AMSOL). A built db2 is another AMSOL run than the one the "
+                    "ligand came from, so its charges differ a little (about a kcal/mol); pass the "
+                    "db2 the pose was docked from to reproduce DOCK's own number.")
+    score.add_argument("dockfiles", help="directory of dock files, with an INDOCK")
+    score.add_argument("mol2", help="the pose(s) to score, in a .mol2 or .mol2.gz")
+    score.add_argument("--db2", help="the ligand's db2 (default: build one from the mol2)")
+    score.add_argument("--indock", help="INDOCK to use (default: DOCKFILES/INDOCK)")
+    score.add_argument("-o", "--out", metavar="CSV", help="write the scores to this file")
+    score.set_defaults(func=_score)
     return parser
 
 
@@ -247,6 +264,31 @@ def _dock(a):
               source=a.source, outdock=a.outdock, n_jobs=a.n_jobs, batch_size=a.batch_size, piece_size=a.piece_size,
               buffer=a.buffer, download_threads=a.download_threads, retries=a.retries, poses=not a.no_poses)
     print(f"Results in {out}/scores.csv.gz" + ("" if a.no_poses else f" and {out}/poses.mol2.gz"))
+
+
+def _score(a):
+    import csv
+
+    from pydock.dock.pose import COLUMNS, score_mol2
+    rows = score_mol2(a.dockfiles, a.mol2, a.db2, indock=a.indock)
+    fixed = {"name": 16, "entry": 5, "status": 18}
+    widths = {column: fixed.get(column, max(len(column), 9)) for column in COLUMNS}
+
+    def cell(row, column):
+        value = row.get(column)
+        if column in fixed:
+            return f"{'' if value is None else value:>{widths[column]}}"
+        return " " * widths[column] if value is None else f"{value:{widths[column]}.3f}"
+
+    print(" ".join(f"{column:>{widths[column]}}" for column in COLUMNS))
+    for row in rows:
+        print(" ".join(cell(row, column) for column in COLUMNS))
+    if a.out:
+        with open(a.out, "w", newline="") as f:
+            writer = csv.DictWriter(f, COLUMNS)
+            writer.writeheader()
+            writer.writerows(rows)
+        print(f"{len(rows):,} score(s) written to {a.out}")
 
 
 def _print(value):

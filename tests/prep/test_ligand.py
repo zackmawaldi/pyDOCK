@@ -45,5 +45,5 @@ def test_build_errors(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="as_is"):
         ligand.build("CCO", tmp_path / "lig.db2", pH=7.0, as_is=True)
     monkeypatch.setattr(shutil, "which", lambda *args, **kwargs: None)
-    with pytest.raises(ImportError, match=r"ucsf-dock\[ligand\]"):
+    with pytest.raises(ImportError, match="molsanitizer"):
         ligand.build("CCO", tmp_path / "lig.db2")

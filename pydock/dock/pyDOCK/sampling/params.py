@@ -83,7 +83,11 @@ class DockParams:
     # gating / bumps
     bump_max: float = 10.0             # per-flexible-group vdw bump cutoff (INDOCK bump_maximum) (Fortran: bmpvdw)
     bump_rigid: float = 10.0           # rigid-fragment vdw bump cutoff (INDOCK bump_rigid) (Fortran: bmpvdwrigid)
-    mol2_score_max: float = 1.0e7      # total-energy cutoff for writing a pose to mol2 (Fortran: bmptotal)
+    # The two cutoffs on a pose's Total below which DOCK writes it to the mol2; it applies both,
+    # so the stricter one wins (search.f90:617-619). Their values here are DOCK's own defaults
+    # (setdef.f90:54,78), which an INDOCK that omits the keyword gets.
+    mol2_score_max: float = -10.0      # INDOCK mol2_score_maximum (Fortran: bmptotal)
+    save_limit: float = 9999999.9      # INDOCK save_limit (Fortran: save_limit)
 
     # ligand conformer (set) filters, pre-computed in db2
     check_clash: bool = True           # enable intra-ligand clash filter
@@ -158,13 +162,13 @@ class DockParams:
                              "distance_max", "match_goal", "timeout",
                              "min_nodes", "max_nodes", "chemical_matching",
                              "orient_kabsch"])
-        section("gating", ["bump_max", "bump_rigid", "mol2_score_max"])
+        section("gating", ["bump_max", "bump_rigid", "mol2_score_max", "save_limit"])
         section("filters", ["check_clash", "check_strain",
                             "total_strain", "max_strain"])
         section("size", ["atom_min", "atom_max"])
         section("scales", ["elec_scale", "vdw_scale",
                            "desolv_scale", "internal_scale"])
-        section("output", ["number_save", "per_atom_scores"])
+        section("output", ["number_save", "number_write", "per_atom_scores"])
         section("minimize", ["minimize", "sim_max_iter", "sim_translation_step",
                              "sim_rotation_step", "sim_restart_threshold",
                              "sim_converge_tol", "min_cut", "iseed"])
@@ -184,6 +188,7 @@ _FLOAT_KEYS = {
     "bump_maximum": "bump_max",
     "bump_rigid": "bump_rigid",
     "mol2_score_maximum": "mol2_score_max",
+    "save_limit": "save_limit",
     "electrostatic_scale": "elec_scale",
     "vdw_scale": "vdw_scale",
     "ligand_desolv_scale": "desolv_scale",

@@ -26,6 +26,16 @@ from .pyDOCK import *  # noqa: F403 (pyDOCK's API)
 from .pyDOCK import __all__ as _pydock_all
 
 
+def score_mol2(dockfiles, mol2, db2=None, **options):
+    """DOCK's score of the poses in `mol2`, exactly as they are placed (no docking).
+
+    See pydock.dock.pose.score_mol2 for the options.
+    """
+    from .pose import score_mol2 as score
+
+    return score(dockfiles, mol2, db2, **options)
+
+
 def run(dockfiles, ligands, out_dir="docking_results", **options):
     """Dock `ligands` into `dockfiles` (a directory with an INDOCK); returns `out_dir`.
 
@@ -36,4 +46,4 @@ def run(dockfiles, ligands, out_dir="docking_results", **options):
     return run_screen(dockfiles, ligands, out_dir, **options)
 
 
-__all__ = [*_pydock_all, "outdock", "run", "wrapper"]
+__all__ = [*_pydock_all, "outdock", "run", "score_mol2", "wrapper"]

@@ -26,10 +26,7 @@ dependencies = [
     "numba>=0.59,<0.63; platform_system == 'Darwin' and platform_machine == 'x86_64'",
     "PyYAML>=6",
     "yamale>=4",
-]
-
-[project.optional-dependencies]
-dockopt = [
+    # DockOpt
     "pandas>=2",
     "scipy>=1.10",
     "networkx>=3",
@@ -37,8 +34,14 @@ dockopt = [
     "seaborn>=0.13",
     "plotly>=5",
     "xmltodict>=0.13",
+    # ligand building and pose scoring (MolSanitizer publishes no sdist, so where it has
+    # no wheel it cannot be installed at all: 0.8 dropped macOS x86_64, 0.7.4 is its last
+    # release with one. `pydock ligand build` and `pydock score` say so if it is missing.)
+    "molsanitizer>=0.7.4; platform_system != 'Darwin' or platform_machine != 'x86_64'",
+    "molsanitizer>=0.7.4,<0.8; platform_system == 'Darwin' and platform_machine == 'x86_64'",
 ]
-ligand = ["molsanitizer>=0.7.4"]
+
+[project.optional-dependencies]
 test = ["pytest>=7"]
 
 [project.scripts]
@@ -67,7 +70,6 @@ test-command = "pytest -m \"not network\" -o log_cli=true --log-cli-level=INFO -
 [tool.cibuildwheel.linux]
 manylinux-x86_64-image = "manylinux_2_28"
 manylinux-aarch64-image = "manylinux_2_28"
-test-extras = ["dockopt", "ligand"]  # (their tests run on Linux; skipped elsewhere)
 
 [tool.pytest.ini_options]
 markers = ["network: needs internet access (ZINC22 on AWS, cartblanche)"]

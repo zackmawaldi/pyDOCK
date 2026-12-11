@@ -1,5 +1,5 @@
 """Build ligands' db2 files from SMILES with MolSanitizer, from Python, and dock them.
-Needs the ligand extra (pip install "ucsf-dock[ligand]"). Run from the repository's root, after
+Run from the repository's root, after
 examples/blastermaster/script.py (for the dock files in bm/):  python examples/ligand/script.py
 """
 import pydock

@@ -8,6 +8,7 @@ __pycache__/
 *.swp
 .nfs*
 .pytest_cache/
+docs/
 
 # built programs and build directories
 pydock/bin/

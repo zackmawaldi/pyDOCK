@@ -7,7 +7,6 @@ decoys, by docking both with many variations of blastermaster's parameters.
     dockopt.run("dockopt_job")                            # here, one docking run at a time
     dockopt.run("dockopt_job", scheduler="slurm")         # or on a cluster
 
-Needs the `dockopt` extra: pip install "ucsf-dock[dockopt]".
 """
 import os
 

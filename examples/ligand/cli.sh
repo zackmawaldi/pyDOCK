@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build ligands' db2 files from SMILES with MolSanitizer, from the command line, and dock them.
-# Needs the ligand extra (pip install "ucsf-dock[ligand]"). Run from the repository's root, after
+# Run from the repository's root, after
 # examples/blastermaster/cli.sh (for the dock files in bm/):  bash examples/ligand/cli.sh
 set -euo pipefail
 

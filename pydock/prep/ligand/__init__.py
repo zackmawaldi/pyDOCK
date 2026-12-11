@@ -7,7 +7,7 @@ stereoisomers, conformers, AMSOL charges and desolvation).
     ligand.build("OC(=O)c1ccccc1", "lig.db2", config={"numconfs": 200})
 
 The settings are in default_ligand_config.yaml (MolSanitizer's option names; they follow the lab's
-building pipeline). Needs the `ligand` extra: pip install "ucsf-dock[ligand]".
+building pipeline).
 MolSanitizer: https://github.com/Carlssonlab/MolSanitizer (Apache-2.0).
 """
 import gzip
@@ -46,7 +46,8 @@ def build(smiles, output="ligand.db2", *, name=None, pH=None, as_is=False, confi
         raise ValueError("pH is for protonating, which as_is turns off")
     msani = shutil.which("msani", path=sysconfig.get_path("scripts")) or shutil.which("msani")
     if msani is None:
-        raise ImportError('Ligand building needs MolSanitizer: pip install "ucsf-dock[ligand]"')
+        raise ImportError("Ligand building needs MolSanitizer, which ucsf-dock installs: "
+                          "pip install molsanitizer")
 
     settings = yaml.safe_load(DEFAULT_CONFIG.read_text())
     if config is not None:

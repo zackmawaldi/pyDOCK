@@ -1,4 +1,4 @@
-"""Optimize dock files with DockOpt, from Python (needs: pip install "ucsf-dock[dockopt]").
+"""Optimize dock files with DockOpt, from Python.
 DockOpt docks known actives and decoys (tarballs of their db2 files) with many variations of
 blastermaster's settings, and keeps those that best tell them apart.
 Run from the repository's root, with your actives.tgz and decoys.tgz:
