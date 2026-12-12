@@ -64,8 +64,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          unzip -q wheelhouse/*.whl -d unpacked
-          ! objdump -p unpacked/pydock/bin/*.exe | grep -iE "DLL Name: (lib(gfortran|gcc|stdc|quadmath|winpthread)|zlib1)"
+          python -m zipfile -e wheelhouse/*.whl unpacked  # (the runner's bash has no unzip)
+          objdump -p unpacked/pydock/bin/*.exe > dlls  # (so a missing program fails here, not silently)
+          ! grep -iE "DLL Name: (lib(gfortran|gcc|stdc|quadmath|winpthread)|zlib1)" dlls
 
       - uses: actions/upload-artifact@v7
         with:
