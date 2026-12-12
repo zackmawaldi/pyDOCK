@@ -23,12 +23,15 @@ jobs:
         include:
           - os: ubuntu-latest  # Linux x86_64
           - os: ubuntu-24.04-arm  # Linux aarch64
-          # macos-14 is retired ("configuration not supported"), so the wheels for macOS 13 and
-          # 14 are built here and target those: nothing in them needs the runner's own macOS.
+          # Nothing in these wheels needs the runner's own macOS, so they target the oldest one
+          # the dependencies support: numba and SciPy both stop at macOS 12 on arm64, and below
+          # that the install fails on them whatever we do. (macos-14 and older runners are
+          # retired -- "configuration not supported" -- so this is also the only way to reach
+          # a macOS 13 or 14 machine at all.)
           - os: macos-15  # macOS arm64
-            macos-deployment-target: "13.0"
+            macos-deployment-target: "12.0"
           - os: macos-15-intel  # macOS x86_64
-            macos-deployment-target: "13.0"
+            macos-deployment-target: "12.0"
           - os: windows-latest  # Windows x86_64
     steps:
       - uses: actions/checkout@v7
