@@ -41,6 +41,10 @@ dependencies = [
     "molsanitizer>=0.7.4,<0.8; platform_system == 'Darwin' and platform_machine == 'x86_64'",
 ]
 
+[project.urls]
+Homepage = "https://github.com/docking-org/pyDOCK"
+Issues = "https://github.com/docking-org/pyDOCK/issues"
+
 [project.optional-dependencies]
 test = ["pytest>=7"]
 
