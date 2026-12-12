@@ -24,8 +24,13 @@ import yaml
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG = Path(__file__).with_name("default_ligand_config.yaml")
-# (MolSanitizer turns protonation on for any pH but 7)
-AS_IS = {"neutralize": False, "tautomers": False, "protonation": False, "pH": 7}
+# Building a molecule as it is given: no neutralizing, tautomers or protonation. The pH options
+# have to be left out of the config altogether, not set to a neutral value: MolSanitizer 0.8
+# refuses a pH while protonation is off ("pH options (--pH or -r) require protonation", its
+# io/parsers.py, which counts a pH in the config file as asking for one), and 0.7.4 turned
+# protonation back on for any pH but 7. Leaving them out suits both.
+AS_IS = {"neutralize": False, "tautomers": False, "protonation": False}
+AS_IS_WITHOUT = ("pH", "pH_range")
 FORMATS = ("db2", "sdf", "mol2")
 
 
@@ -56,6 +61,8 @@ def build(smiles, output="ligand.db2", *, name=None, pH=None, as_is=False, confi
         settings["pH"] = pH
     if as_is:
         settings.update(AS_IS)
+        for key in AS_IS_WITHOUT:
+            settings.pop(key, None)
     if n_jobs:
         settings["numcores"] = n_jobs
 
