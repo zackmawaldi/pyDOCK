@@ -225,7 +225,7 @@ def read_indock(path: Path, verbose: bool = True) -> DockParams:
     """
     values: dict[str, object] = {"minimize": False}
     unrecognized: list[str] = []
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line or line.startswith("#"):

@@ -39,7 +39,8 @@ def read_mol2(path) -> list[dict]:
     """
     molecules: list[dict] = []
     section = None
-    with (gzip.open if str(path).endswith(".gz") else open)(path, "rt") as f:
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8", errors="replace") as f:  # (not the locale's)
         for line in f:
             if line.startswith("#"):
                 continue

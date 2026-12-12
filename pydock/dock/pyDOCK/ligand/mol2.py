@@ -391,8 +391,8 @@ def write_poses_mol2(path, result: "DockResult", lig: "Ligand", *,
 
     path = Path(path)
     if path.suffix == ".gz":
-        with gzip.open(path, "wt", newline="\n") as f:
+        with gzip.open(path, "wt", newline="\n", encoding="utf-8") as f:
             f.write(text)
     else:
-        with open(path, "w", newline="\n") as f:
+        with open(path, "w", newline="\n", encoding="utf-8") as f:
             f.write(text)

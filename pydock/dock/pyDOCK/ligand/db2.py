@@ -38,9 +38,12 @@ def _open_db2(path: Path) -> IO[str]:
     fully buffered. Plain ``.db2`` files go through the normal ``open``. Detection
     is by extension (case-insensitive), matching how DOCK's ligand list feeds
     ``*.db2.gz`` and ``*.db2`` paths interchangeably.
+
+    UTF-8, not the locale encoding (cp1252 on Windows, which rejects bytes a ligand builder
+    can write): one stray byte in a name must not sink a file of millions, so it is replaced.
     """
     opener = gzip.open if Path(path).suffix.lower() == ".gz" else open
-    return opener(path, "rt")
+    return opener(path, "rt", encoding="utf-8", errors="replace")
 
 
 def _is_m1(tokens: list[str]) -> bool:

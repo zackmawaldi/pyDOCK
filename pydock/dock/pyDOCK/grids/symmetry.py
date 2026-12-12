@@ -41,7 +41,7 @@ class Symmetry:
 def read_affine(path: Path) -> Symmetry:
     """Read an ``affine_transformation.txt`` into a :class:`Symmetry`."""
     values: dict[str, list[float]] = {}
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         for line in f:
             tokens = line.split()
             if not tokens:

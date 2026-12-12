@@ -284,7 +284,7 @@ def _score(a):
     for row in rows:
         print(" ".join(cell(row, column) for column in COLUMNS))
     if a.out:
-        with open(a.out, "w", newline="") as f:
+        with open(a.out, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, COLUMNS)
             writer.writeheader()
             writer.writerows(rows)

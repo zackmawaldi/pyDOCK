@@ -33,7 +33,7 @@ class SolvGrid:
 
 def _read_one_solv(path: Path):
     """Read one desolvation grid file: parse the header, then the (13F6.3) data block."""
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         header = f.readline()
         # (4(i4,2x), 3(f8.3,1x)) — each i4 is 4 chars then 2 spaces (6 char field)
         nm1_x = int(header[0:4])

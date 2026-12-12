@@ -64,6 +64,8 @@ def test_fix_indock_paths():
 
 def test_rundock_bash_syntax():
     path = Path(__file__).resolve().parents[2] / "pydock" / "prep" / "protein" / "dockopt" / "rundock.bash"
-    if shutil.which("bash") is None:
-        pytest.skip("no bash")
+    # A bash that runs, not just one on the PATH: Windows has a bash.exe that is only a WSL
+    # stub, and it exits 1 ("no installed distributions") whatever it is asked to do.
+    if shutil.which("bash") is None or subprocess.run(["bash", "-c", "exit 0"], capture_output=True).returncode != 0:
+        pytest.skip("no working bash")
     assert subprocess.run(["bash", "-n", str(path)]).returncode == 0

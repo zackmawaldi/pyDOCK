@@ -74,11 +74,11 @@ class ResultWriter:
                 path.unlink(missing_ok=True)
             self._texts[0].append(_csv([COLUMNS]))
             self._need_outdock_header = outdock
-            self.progress_path.write_text(f"{header}\n")
+            self.progress_path.write_text(f"{header}\n", encoding="utf-8")
             self.commit()
 
     def _resume(self, header):
-        lines = self.progress_path.read_text().splitlines()
+        lines = self.progress_path.read_text(encoding="utf-8").splitlines()
         if lines[0] != header:
             raise ValueError(f"{self.out_dir} holds results of another run ({lines[0][2:]}); use another output directory")
         for line in lines[1:]:
@@ -123,7 +123,7 @@ class ResultWriter:
             _append(path, "".join(texts))
             texts.clear()
         numbers = "\t".join([str(path.stat().st_size) for path in self.paths] + [str(self.molecules)])
-        with open(self.progress_path, "a") as f:
+        with open(self.progress_path, "a", encoding="utf-8") as f:
             f.writelines(f"{i}\t{numbers}\n" for i in list(ids) or [""])
             _sync(f)
         self.done.update(i for i in ids if i)
@@ -139,7 +139,7 @@ class ResultWriter:
     def fail(self, ids: Iterable[str], error: str) -> None:
         """Record that `ids` failed (they are not done: a rerun tries them again)."""
         error = " ".join(str(error).split())
-        with open(self.failed_path, "a") as f:
+        with open(self.failed_path, "a", encoding="utf-8") as f:
             f.writelines(f"{i}\t{error}\n" for i in ids)
 
     def close(self) -> None:

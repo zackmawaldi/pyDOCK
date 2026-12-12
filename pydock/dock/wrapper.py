@@ -58,19 +58,23 @@ def dock(dockfiles, db2_files, *, indock=None, dock_exec=None, work_dir=None) ->
         files = {key: short_path(os.path.abspath(path), work, "dockfiles") for key, path in find_dockfiles(dockfiles).items()}
         names = {short_path(os.path.abspath(path), work, "ligands", f"{i:05d}"): str(path)
                  for i, path in enumerate(db2_files)}  # (the name DOCK reads -> the file as given)
-        with open(os.path.join(work, "split_database_index"), "w") as f:
+        with open(os.path.join(work, "split_database_index"), "w", encoding="utf-8") as f:
             f.writelines(f"{name}\n" for name in names)
-        with open(os.path.join(work, "INDOCK"), "w") as f:
+        with open(os.path.join(work, "INDOCK"), "w", encoding="utf-8") as f:
             f.write(make_indock(indock_text, files))
 
         proc = subprocess.run([str(dock_exec), "INDOCK"], cwd=work, capture_output=True, text=True)
         outdock_path = os.path.join(work, "OUTDOCK")
-        text = open(outdock_path, errors="ignore").read() if os.path.isfile(outdock_path) else ""
+        # DOCK's files are ASCII by spec, but read them as UTF-8 (what this package writes) with a
+        # placeholder for any stray byte: the locale encoding would be cp1252 on Windows, which
+        # rejects bytes DOCK does write, and a pose's header comment must not sink a whole run.
+        text = open(outdock_path, encoding="utf-8", errors="replace").read() if os.path.isfile(outdock_path) else ""
         if proc.returncode != 0 or not outdock.is_complete(text) or outdock.errors(text):
             problem = outdock.errors(text) or (proc.stderr or text).strip().splitlines()[-5:]
             raise RuntimeError(f"DOCK ({dock_exec}) failed: " + " | ".join(problem))
         mol2_path = os.path.join(work, "test.mol2.gz")
-        mol2 = gzip.open(mol2_path, "rt").read() if os.path.isfile(mol2_path) else ""
+        mol2 = (gzip.open(mol2_path, "rt", encoding="utf-8", errors="replace").read()
+                if os.path.isfile(mol2_path) else "")
 
     rows = outdock.read_outdock(text)
     for row in rows:

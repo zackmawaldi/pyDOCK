@@ -53,7 +53,7 @@ class VdwParams:
 
 def _read_bmp_header(path: Path):
     """Parse the ASCII header of vdw.bmp (header line + (4F8.3, 3I4) line)."""
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         f.readline()  # "bump map" (A17)
         line = f.readline()
     # (4F8.3, 3I4): 8-char floats then 4-char ints
@@ -103,7 +103,7 @@ def read_vdw_params(path: Path) -> VdwParams:
     """Read the AMBER vdW parameters (``vdw.parms.amb.mindock``) into :class:`VdwParams`."""
     sqrt_a_list: list[float] = []
     sqrt_b_list: list[float] = []
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         for line in f:
             if not line.strip() or line.lstrip().startswith("!"):
                 continue

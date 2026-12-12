@@ -46,6 +46,15 @@ def test_read_mol2(poses):
     assert first["name"] and len(first["xyz"]) == len(first["element"]) and first["bonds"]
 
 
+def test_read_mol2_tolerates_a_stray_byte(poses, tmp_path):
+    """A byte that is no valid character (DOCK writes one into a pose header on Windows) is
+    replaced, not raised on: one bad byte must not sink a file of millions of poses."""
+    header, rest = poses.read_bytes().split(b"\n", 1)
+    path = tmp_path / "stray.mol2"
+    path.write_bytes(header + b"\x8d\n" + rest)
+    assert len(read_mol2(path)) == len(read_mol2(poses))
+
+
 def test_score_with_db2(dockfiles, poses):
     """Rescoring DOCK's own poses from their coordinates reproduces the scores DOCK reported.
 

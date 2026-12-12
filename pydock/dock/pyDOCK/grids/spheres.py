@@ -27,7 +27,7 @@ def read_matching_spheres(path: Path, cluster_idx: int = 1) -> MatchingSpheres:
     color: list[int] = []
     in_cluster = False
 
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         for line in f:
             if line.startswith("cluster"):
                 # "cluster <n> number of spheres in cluster <nmax>"
