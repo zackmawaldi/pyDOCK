@@ -32,6 +32,13 @@ def reference():
 
 
 def totals(rows):
+    rows = list(rows)  # (callers pass generators, and this reads them twice)
+    # a row with no rank is a molecule the engine saved no pose for; its status says why, and
+    # saying so -- with the sources that did give poses, to show how DOCK spelled them -- beats
+    # the KeyError that reading its rank would raise
+    without = [row for row in rows if not row.get("rank")]
+    assert not without, (f"no pose saved for: {without}\n"
+                         f"poses came from: {sorted({str(row['source']) for row in rows if row.get('rank')})}")
     return sorted((Path(row["source"]).name, int(row["rank"]), float(row["total"])) for row in rows)
 
 
