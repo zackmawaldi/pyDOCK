@@ -23,14 +23,6 @@ if(UCSF_DOCK_STATIC_RUNTIME)
       $<$<LINK_LANGUAGE:CXX>:-static-libstdc++>
       $<$<LINK_LANGUAGE:Fortran>:-static-libgfortran>
     )
-    # gfortran links libquadmath whether or not anything uses it, and none of these programs
-    # does (the Linux ones come out needing only libz, libm and libc). macOS records the dylib
-    # anyway, so delocate bundled Homebrew's copy, whose minimum is the macOS it was built on
-    # -- which is what forced the wheel's deployment target up to the runner's version. Drop
-    # the dylibs no symbol needs, and the wheel can name an older macOS honestly.
-    if(APPLE)
-      add_link_options(-Wl,-dead_strip_dylibs)
-    endif()
   endif()
 endif()
 
