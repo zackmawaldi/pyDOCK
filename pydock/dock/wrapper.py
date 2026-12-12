@@ -58,9 +58,9 @@ def dock(dockfiles, db2_files, *, indock=None, dock_exec=None, work_dir=None) ->
         files = {key: short_path(os.path.abspath(path), work, "dockfiles") for key, path in find_dockfiles(dockfiles).items()}
         names = {short_path(os.path.abspath(path), work, "ligands", f"{i:05d}"): str(path)
                  for i, path in enumerate(db2_files)}  # (the name DOCK reads -> the file as given)
-        with open(os.path.join(work, "split_database_index"), "w", encoding="utf-8") as f:
+        with open(os.path.join(work, "split_database_index"), "w", encoding="utf-8", newline="\n") as f:
             f.writelines(f"{name}\n" for name in names)
-        with open(os.path.join(work, "INDOCK"), "w", encoding="utf-8") as f:
+        with open(os.path.join(work, "INDOCK"), "w", encoding="utf-8", newline="\n") as f:
             f.write(make_indock(indock_text, files))
 
         proc = subprocess.run([str(dock_exec), "INDOCK"], cwd=work, capture_output=True, text=True)

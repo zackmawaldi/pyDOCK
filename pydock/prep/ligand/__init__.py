@@ -94,8 +94,11 @@ def build(smiles, output="ligand.db2", *, name=None, pH=None, as_is=False, confi
         for problem in problems:
             logger.warning(problem)
         output.parent.mkdir(parents=True, exist_ok=True)
-        with (gzip.open if gz else open)(output, "wt") as out:
+        # newline="\n": DOCK reads a db2 by column and a CRLF line ending breaks it ("poorly
+        # formatted line5 in ligand file", and it skips the molecule), so write the line endings
+        # DOCK expects rather than the platform's, as the other files DOCK reads are written
+        with (gzip.open if gz else open)(output, "wt", encoding="utf-8", newline="\n") as out:
             for path in built:
-                out.write(path.read_text())
+                out.write(path.read_text(encoding="utf-8", errors="replace"))
     logger.info(f"{len(built)} molecule(s) in {output}")
     return output

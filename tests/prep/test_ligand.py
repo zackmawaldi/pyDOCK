@@ -20,6 +20,7 @@ def test_build(tmp_path):
     path = ligand.build("OC(=O)c1ccccc1", tmp_path / "lig.db2")
     assert entries(path) == [("lig", "O=C([O-])c1ccccc1")]  # (deprotonated at pH 7.4)
     assert read_db2(path)[0].total_charge == -1
+    assert b"\r\n" not in path.read_bytes()  # (DOCK reads a db2 by column: CRLF skips the molecule)
 
 
 @needs_msani
